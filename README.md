@@ -6,7 +6,15 @@ A live, animated digital-twin dashboard of the Milesight smart washroom deployme
 
 > All people, readings and uplinks are **simulated**. The payload bytes follow the official [Milesight decoders](https://github.com/Milesight-IoT/SensorDecoders) exactly.
 
-![Dashboard overview](docs/dashboard.png)
+The app has two pages, switched with the tabs at the top:
+
+**Data centre** (default): washroom status, KPIs, LoRaWAN uplinks, charts and work orders, with a small live preview. Click the preview to open the full live floor.
+
+![Data centre](docs/dashboard.png)
+
+**Live floor**: the full-screen animated washrooms with live status cards underneath.
+
+![Live floor](docs/live-floor.png)
 
 ## What you see
 
@@ -43,6 +51,7 @@ URL options:
 |---|---|---|
 | `t` | `?t=19:30` | Start at a time of day (MYT). Default is the real Malaysia time during mall hours, otherwise 12:35. |
 | `speed` | `?speed=10` | Simulation speed: 0, 1, 2, 5, 10, 30 or 60 |
+| `mode` | `?mode=live` | Open the full-screen Live floor page instead of the Data centre |
 | `view` | `?view=L1` | `ALL`, `L1` or `L2` |
 | `device` | `?device=PSENSOR-012` | Open a sensor's payload panel |
 | `selftest` | `?selftest` | Run the codec round-trip self-test (result in the console) |

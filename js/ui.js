@@ -61,6 +61,7 @@
     buildSpeed(); buildKpis(); buildCards(); buildCharts();
     wireScene(); wireNet(); wireDrawer();
     if (/^(ALL|L1|L2)$/.test(qs.get('view') || '')) setView(qs.get('view'));
+    if (qs.get('mode') === 'live') setMode('live');
     var dq = Sim.S.devices.filter(function (d) { return d.id === qs.get('device'); })[0];
     if (dq) openDrawer(dq);
     rebuildStream();
@@ -209,7 +210,21 @@
       tip.style.left = Math.max(4, tx) + 'px'; tip.style.top = Math.max(4, ty) + 'px';
     });
     cv.addEventListener('mouseleave', function () { tip.style.display = 'none'; Render.RD.hover = null; });
-    cv.addEventListener('click', function (e) { var r = cv.getBoundingClientRect(), d = Render.pick(e.clientX - r.left, e.clientY - r.top); if (d) openDrawer(d); });
+    // a sensor opens its payload; anywhere else on the small preview opens the full live floor
+    cv.addEventListener('click', function (e) { var r = cv.getBoundingClientRect(), d = Render.pick(e.clientX - r.left, e.clientY - r.top); if (d) openDrawer(d); else if (mode === 'data') setMode('live'); });
+    $('expand').onclick = function () { setMode(mode === 'data' ? 'live' : 'data'); };
+    [].forEach.call($('modes').children, function (b) { b.onclick = function () { setMode(b.dataset.mode); }; });
+  }
+
+  var mode = 'data';
+  function setMode(m) {
+    mode = m;
+    document.body.dataset.mode = m;
+    [].forEach.call($('modes').children, function (b) { b.setAttribute('aria-selected', String(b.dataset.mode === m)); });
+    $('expand').textContent = m === 'data' ? '⤢ Open full live floor' : '⤡ Back to data centre';
+    if (m === 'data') { qs.delete('mode'); } else qs.set('mode', m);
+    history.replaceState(null, '', '?' + qs.toString());
+    requestAnimationFrame(drawCharts); // charts were hidden in live mode, redraw at their new size
   }
 
   // ---------- uplink stream ----------

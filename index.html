@@ -217,10 +217,32 @@ table.anat td:first-child { font-family: var(--mono); white-space: nowrap; }
   .scene-wrap { min-height: 420px; }
 }
 @media (max-width: 560px) { .cards { grid-template-columns: minmax(0, 1fr); } .scene-wrap { min-height: 330px; } .brand h1 { font-size: 15px; white-space: normal; } .r1 .meta { display: none; } }
+/* page modes: Data centre (data in the middle, small live preview) and Live floor (full-screen animation) */
+.modes { display: inline-flex; gap: 2px; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 10px; padding: 3px; }
+.modes button { background: transparent; border: 0; border-radius: 7px; padding: 7px 14px; color: var(--muted); font-weight: 650; font-size: 13px; display: inline-flex; gap: 7px; align-items: center; }
+.modes button[aria-selected="true"] { background: #17324a; color: #fff; }
+.expand { position: absolute; top: 10px; right: 10px; z-index: 4; background: rgba(9,14,20,.85); border: 1px solid var(--line-2); border-radius: 8px; padding: 6px 11px; font-size: 12px; font-weight: 650; color: var(--text); }
+.expand:hover { border-color: var(--accent); }
+body[data-mode="data"] main.grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 500px; grid-template-rows: auto minmax(280px, 1fr) minmax(280px, 1fr); grid-template-areas: "cards cards net" "scene foot net" "nh3 orders net"; }
+body[data-mode="data"] .scene .legend, body[data-mode="data"] .scene .hint { display: none; }
+body[data-mode="data"] .scene-wrap { min-height: 240px; cursor: zoom-in; }
+body[data-mode="live"] main.grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: "scene" "cards"; }
+body[data-mode="live"] .net, body[data-mode="live"] .foot, body[data-mode="live"] .nh3, body[data-mode="live"] .orders { display: none; }
+body[data-mode="live"] .scene-wrap { min-height: 480px; }
+@media (min-width: 860px) and (min-height: 700px) { body[data-mode="live"] { height: 100vh; } }
+@media (max-width: 1499px) {
+  body[data-mode="data"] main.grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto; grid-template-areas: "cards cards" "scene scene" "net orders" "foot nh3"; }
+  body[data-mode="data"] .scene-wrap { min-height: 360px; }
+}
+@media (max-width: 860px) {
+  body[data-mode="data"] main.grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "cards" "scene" "net" "orders" "foot" "nh3"; }
+  body[data-mode="live"] .scene-wrap { min-height: 420px; }
+  .modes button { padding: 6px 10px; }
+}
 @media (prefers-reduced-motion: reduce) { .pill .dot, .up, .toast { animation: none; } .drawer { transition: none; } }
 </style>
 </head>
-<body>
+<body data-mode="data">
 <header class="top">
   <div class="brand">
     <div class="logo" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M5 12.5a7 7 0 0 1 14 0"/><path d="M8.5 12.5a3.5 3.5 0 0 1 7 0"/><circle cx="12" cy="13" r="1.3" fill="#fff"/><path d="M12 14.5V20"/></svg></div>
@@ -230,6 +252,10 @@ table.anat td:first-child { font-family: var(--mono); white-space: nowrap; }
     </div>
   </div>
   <div class="ctrls">
+    <div class="modes" role="tablist" aria-label="Page" id="modes">
+      <button role="tab" data-mode="data" aria-selected="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>Data centre</button>
+      <button role="tab" data-mode="live" aria-selected="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="6" r="2.5"/><path d="M5 21v-6a4 4 0 0 1 8 0v6"/><path d="M17 4v16"/></svg>Live floor</button>
+    </div>
     <div class="seg" id="speed" role="group" aria-label="Simulation speed"></div>
     <select class="sel" id="jump" aria-label="Jump to time of day">
       <option value="">Jump to…</option>
@@ -268,6 +294,7 @@ table.anat td:first-child { font-family: var(--mono); white-space: nowrap; }
     <div class="scene-wrap">
       <canvas id="scene" aria-label="Animated cutaway view of the four washrooms with people and sensors"></canvas>
       <div class="tip" id="tip"></div>
+      <button class="expand" id="expand">⤢ Open full live floor</button>
       <div class="loading" id="loading">Loading today's sensor history…</div>
     </div>
   </section>
