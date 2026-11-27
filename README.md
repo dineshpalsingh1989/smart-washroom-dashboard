@@ -8,13 +8,17 @@ A live, animated digital-twin dashboard of the Milesight smart washroom deployme
 
 The app has two pages, switched with the tabs at the top:
 
-**Data centre** (default): washroom status, KPIs, LoRaWAN uplinks, charts and work orders, with a small live preview. Click the preview to open the full live floor.
+**Data centre** (default): live KPIs, washroom status, LoRaWAN uplinks, charts and work orders. Values flash as they change. Click a washroom card, or a washroom in the small live preview, to pop up all of its live values.
 
 ![Data centre](docs/dashboard.png)
 
-**Live floor**: the full-screen animated washrooms with live status cards underneath.
+**Live floor**: full screen and clean, like the real place: people and washrooms only, no numbers on screen. Tap any washroom to pop up its live data.
 
 ![Live floor](docs/live-floor.png)
+
+The washroom pop-up shows every live value for that washroom: people inside, visitors today and this hour, NH₃, H₂S, temperature, humidity, tissue level per cubicle, each sensor's latest uplink (click for the payload), work orders and the NH₃ trend.
+
+![Washroom pop-up](docs/washroom-popup.png)
 
 ## What you see
 
@@ -53,6 +57,7 @@ URL options:
 | `speed` | `?speed=10` | Simulation speed: 0, 1, 2, 5, 10, 30 or 60 |
 | `mode` | `?mode=live` | Open the full-screen Live floor page instead of the Data centre |
 | `view` | `?view=L1` | `ALL`, `L1` or `L2` |
+| `wr` | `?wr=F1` | Open a washroom's live pop-up (`M1`, `F1`, `M2`, `F2`) |
 | `device` | `?device=PSENSOR-012` | Open a sensor's payload panel |
 | `selftest` | `?selftest` | Run the codec round-trip self-test (result in the console) |
 

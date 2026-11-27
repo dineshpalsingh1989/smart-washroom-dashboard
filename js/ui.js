@@ -62,6 +62,7 @@
     wireScene(); wireNet(); wireDrawer();
     if (/^(ALL|L1|L2)$/.test(qs.get('view') || '')) setView(qs.get('view'));
     if (qs.get('mode') === 'live') setMode('live');
+    openWr(Sim.S.washrooms.filter(function (w) { return w.id === qs.get('wr'); })[0]);
     var dq = Sim.S.devices.filter(function (d) { return d.id === qs.get('device'); })[0];
     if (dq) openDrawer(dq);
     rebuildStream();
@@ -105,7 +106,7 @@
     });
     setSpeed(speed);
     $('jump').onchange = function () { var v = this.value; if (!v) return; qs.set('t', v); qs.set('speed', speed || 1); location.search = qs.toString(); };
-    document.addEventListener('keydown', function (e) { if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); setSpeed(speed ? 0 : 1); } if (e.key === 'Escape') closeDrawer(); });
+    document.addEventListener('keydown', function (e) { if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); setSpeed(speed ? 0 : 1); } if (e.key === 'Escape') { if ($('drawer').classList.contains('open')) closeDrawer(); else closeWr(); } });
   }
   function setSpeed(s) { speed = s; [].forEach.call($('speed').children, function (b) { b.setAttribute('aria-pressed', String(+b.dataset.s === s)); }); }
 
@@ -114,7 +115,9 @@
   function buildKpis() {
     $('kpis').innerHTML = KPI.map(function (k) { return '<div class="kpi" id="k-' + k[0] + '"><div class="l">' + k[1] + '</div><div class="v">–</div><div class="s">&nbsp;</div></div>'; }).join('');
   }
-  function setKpi(id, v, s) { var el = $('k-' + id); el.children[1].innerHTML = v; el.children[2].innerHTML = s; }
+  function setKpi(id, v, s) { var el = $('k-' + id); setHtml(el.children[1], v); el.children[2].innerHTML = s; }
+  // update a value and flash it when it changed, so live changes are visible
+  function setHtml(el, v) { v = String(v); if (el.innerHTML === v) return; var first = !el.dataset.seen; el.innerHTML = v; el.dataset.seen = 1; if (first) return; el.classList.remove('chg'); void el.offsetWidth; el.classList.add('chg'); }
 
   function todayOrders() { var mid = Sim.mytMidnight(Sim.S.t); return Pf.orders.filter(function (o) { return o.tCreated >= mid; }); }
 
@@ -147,6 +150,7 @@
     var rssi = S.devices.map(function (dv) { var u = Pf.dev[dv.id].lastUp; return u ? u.rssi : null; }).filter(function (x) { return x != null; });
     setKpi('online', online + '<small>/ 24</small>', 'avg RSSI ' + Math.round(rssi.reduce(function (a, b) { return a + b; }, 0) / (rssi.length || 1)) + ' dBm · ' + Pf.upTimes.length + '/min');
     updateCards();
+    if (wrOpen) fillWr();
   }
 
   // ---------- washroom cards ----------
@@ -164,7 +168,7 @@
         }).join('') + '</div></article>';
     }).join('');
     [].forEach.call(document.querySelectorAll('.wr'), function (el) {
-      var go = function () { var w = el.dataset.wr; setView(w[1] === '1' ? 'L1' : 'L2'); };
+      var go = function () { openWr(Sim.S.washrooms.filter(function (w) { return w.id === el.dataset.wr; })[0]); };
       el.onclick = go; el.onkeydown = function (e) { if (e.key === 'Enter') go(); };
     });
   }
@@ -172,10 +176,10 @@
     var th = C.thresholds;
     Sim.S.washrooms.forEach(function (w) {
       var W = Pf.wr[w.id], el = document.querySelector('.wr[data-wr="' + w.id + '"]'), q = function (k) { return el.querySelector('[data-k="' + k + '"]'); };
-      q('in').textContent = Math.max(0, W.todayIn - W.todayOut);
-      q('io').textContent = num(W.todayIn) + ' / ' + num(W.todayOut);
-      q('air').textContent = W.nh3 == null ? '–' : W.nh3.toFixed(2) + ' · ' + W.h2s.toFixed(3) + ' ppm';
-      q('th').textContent = W.temp == null ? '–' : W.temp.toFixed(1) + ' °C · ' + W.rh + ' %';
+      setHtml(q('in'), Math.max(0, W.todayIn - W.todayOut));
+      setHtml(q('io'), num(W.todayIn) + ' / ' + num(W.todayOut));
+      setHtml(q('air'), W.nh3 == null ? '–' : W.nh3.toFixed(2) + ' · ' + W.h2s.toFixed(3) + ' ppm');
+      setHtml(q('th'), W.temp == null ? '–' : W.temp.toFixed(1) + ' °C · ' + W.rh + ' %');
       var low = false;
       w.devices.forEach(function (d) {
         if (d.model !== 'WS201') return;
@@ -211,7 +215,7 @@
     });
     cv.addEventListener('mouseleave', function () { tip.style.display = 'none'; Render.RD.hover = null; });
     // a sensor opens its payload; anywhere else on the small preview opens the full live floor
-    cv.addEventListener('click', function (e) { var r = cv.getBoundingClientRect(), d = Render.pick(e.clientX - r.left, e.clientY - r.top); if (d) openDrawer(d); else if (mode === 'data') setMode('live'); });
+    cv.addEventListener('click', function (e) { var r = cv.getBoundingClientRect(), d = Render.pick(e.clientX - r.left, e.clientY - r.top); if (d) return openDrawer(d); var w = Render.pickWashroom(e.clientX - r.left, e.clientY - r.top); if (w) openWr(w); else if (mode === 'data') setMode('live'); });
     $('expand').onclick = function () { setMode(mode === 'data' ? 'live' : 'data'); };
     [].forEach.call($('modes').children, function (b) { b.onclick = function () { setMode(b.dataset.mode); }; });
   }
@@ -220,6 +224,7 @@
   function setMode(m) {
     mode = m;
     document.body.dataset.mode = m;
+    Render.setClean(m === 'live');
     [].forEach.call($('modes').children, function (b) { b.setAttribute('aria-selected', String(b.dataset.mode === m)); });
     $('expand').textContent = m === 'data' ? '⤢ Open full live floor' : '⤡ Back to data centre';
     if (m === 'data') { qs.delete('mode'); } else qs.set('mode', m);
@@ -308,9 +313,66 @@
     [].forEach.call($('devs').querySelectorAll('tr.click'), function (tr) { tr.onclick = function () { openDrawer(S.devices.filter(function (d) { return d.id === tr.dataset.id; })[0]); }; });
   }
 
+  // ---------- washroom pop-up: every live value for one washroom ----------
+  var wrOpen = null;
+  function openWr(w) { if (!w) return; wrOpen = w; fillWr(); $('wrModal').classList.add('open'); $('wrClose').focus(); }
+  function closeWr() { wrOpen = null; $('wrModal').classList.remove('open'); }
+  function tile(k, label) { return '<div class="tile"><div class="l">' + label + '</div><div class="v" data-t="' + k + '"></div><div class="s" data-s="' + k + '"></div></div>'; }
+  function fillWr() {
+    var w = wrOpen, W = Pf.wr[w.id], th = C.thresholds, T = Sim.tod(Sim.S.t), body = $('wrBody');
+    var inside = Math.max(0, W.todayIn - W.todayOut), cleaning = !!w.wetSign;
+    var air = W.nh3 == null ? 'ok' : W.nh3 >= th.nh3 || W.h2s >= th.h2s ? 'bad' : W.nh3 >= th.nh3 * 0.75 ? 'warn' : 'ok';
+    var low = w.devices.filter(function (d) { return d.model === 'WS201' && W.tissue[d.id] < th.tissueLow; }).length;
+    var st = cleaning ? ['info', 'Cleaning in progress'] : air === 'bad' ? ['bad', 'Odour alert'] : low ? ['warn', 'Refill needed'] : ['ok', 'All good'];
+    $('wrIcon').className = 'gic ' + w.gender.toLowerCase(); $('wrIcon').innerHTML = gIcon(w.gender, 16);
+    $('wrTitle').textContent = w.id; $('wrSub').textContent = 'Level ' + (w.level + 1) + ' · ' + w.sign + ' / ' + w.signEn + ' · ' + hms(Sim.S.t) + ' MYT';
+    $('wrSt').className = 'st ' + st[0]; $('wrSt').textContent = st[1];
+    var vals = {
+      inside: [inside, 'VS350 in − out'],
+      in: [num(W.todayIn), 'out ' + num(W.todayOut)],
+      hour: [num(W.hourIn[T.h]), pad(T.h) + ':00 – now · last hour ' + num(W.hourIn[(T.h + 23) % 24])],
+      since: [num(W.inSinceClean), 'usage clean due at ' + th.usageClean],
+      nh3: [W.nh3 == null ? '–' : W.nh3.toFixed(2) + '<small>ppm</small>', '<span class="st ' + air + '">alert at ' + th.nh3 + ' ppm</span>'],
+      h2s: [W.h2s == null ? '–' : W.h2s.toFixed(3) + '<small>ppm</small>', 'alert at ' + th.h2s + ' ppm'],
+      temp: [W.temp == null ? '–' : W.temp.toFixed(1) + '<small>°C</small>', 'GS301'],
+      rh: [W.rh == null ? '–' : W.rh + '<small>%RH</small>', 'GS301']
+    };
+    if (body.dataset.w !== w.id) {
+      body.dataset.w = w.id;
+      var ws = w.devices.filter(function (d) { return d.model === 'WS201'; });
+      body.innerHTML =
+        '<div class="tiles">' + tile('inside', 'People inside now') + tile('in', 'Visitors today') + tile('hour', 'This hour') + tile('since', 'Visitors since last clean') +
+        tile('nh3', 'Ammonia (NH₃)') + tile('h2s', 'Hydrogen sulphide (H₂S)') + tile('temp', 'Temperature') + tile('rh', 'Humidity') + '</div>' +
+        '<div class="msec"><h4>Tissue level per cubicle · WS201</h4><div class="cubs">' + ws.map(function (d) {
+          return '<div class="cub" data-dev="' + d.id + '"><div class="ctop"><span>Cubicle ' + (d.cubIdx + 1) + '</span><span>' + d.id + '</span></div><div class="pct" data-p="' + d.id + '">–</div><div class="bar"><i data-b="' + d.id + '"></i></div></div>';
+        }).join('') + '</div></div>' +
+        '<div class="mcols"><div class="msec"><h4>Sensors · latest uplink (click for payload)</h4><div class="srows">' + w.devices.map(function (d) {
+          return '<div class="srow" data-dev="' + d.id + '"><b>' + d.id + '</b><span class="mb ' + d.model + '">' + d.model + '</span><span class="v" data-v="' + d.id + '"></span><span class="ago" data-a="' + d.id + '"></span></div>';
+        }).join('') + '</div></div><div class="msec"><h4>Work orders</h4><div id="wrOrders"></div><h4 style="margin-top:12px">NH₃ today (ppm)</h4><div id="wrSpark"></div></div></div>';
+      [].forEach.call(body.querySelectorAll('[data-dev]'), function (el) { el.onclick = function () { openDrawer(Sim.S.devices.filter(function (d) { return d.id === el.dataset.dev; })[0]); }; });
+    }
+    Object.keys(vals).forEach(function (k) { setHtml(body.querySelector('[data-t="' + k + '"]'), vals[k][0]); body.querySelector('[data-s="' + k + '"]').innerHTML = vals[k][1]; });
+    w.devices.forEach(function (d) {
+      var stt = Pf.dev[d.id];
+      setHtml(body.querySelector('[data-v="' + d.id + '"]'), stt.last ? summary(d.model, stt.last) : 'waiting…');
+      body.querySelector('[data-a="' + d.id + '"]').textContent = stt.lastSeen ? ago(stt.lastSeen) + ' · ' + stt.lastUp.rssi + ' dBm' : '';
+      if (d.model !== 'WS201') return;
+      var v = W.tissue[d.id];
+      if (v == null) return;
+      setHtml(body.querySelector('[data-p="' + d.id + '"]'), v + '%');
+      var b = body.querySelector('[data-b="' + d.id + '"]');
+      b.style.width = v + '%'; b.style.background = v < th.tissueLow ? 'var(--crit)' : v < 45 ? 'var(--warn)' : 'var(--good)';
+    });
+    var os = Pf.orders.filter(function (o) { return o.wr === w; }).slice(0, 4);
+    $('wrOrders').innerHTML = os.length ? os.map(function (o) {
+      return '<div class="wo" style="padding:6px 0"><div class="ic ' + o.type + '">' + TYPE[o.type][1] + '</div><div><div class="t"><b>' + TYPE[o.type][0] + '</b></div><div class="m">' + orderMeta(o) + '</div></div><span class="sp-pill ' + o.status.replace(/\s/g, '') + '">' + o.status + '</span></div>';
+    }).join('') : '<p class="desc">No work orders today.</p>';
+    $('wrSpark').innerHTML = spark(W.nh3Series.slice(-120), th.nh3);
+  }
+
   // ---------- drawer ----------
   var drawerDev = null;
-  function wireDrawer() { $('drClose').onclick = closeDrawer; }
+  function wireDrawer() { $('drClose').onclick = closeDrawer; $('wrClose').onclick = closeWr; $('wrModal').onclick = function (e) { if (e.target === this) closeWr(); }; }
   function openDrawer(d) { drawerDev = d; fillDrawer(); $('drawer').classList.add('open'); $('drawer').setAttribute('aria-hidden', 'false'); $('drClose').focus(); }
   function closeDrawer() { drawerDev = null; $('drawer').classList.remove('open'); $('drawer').setAttribute('aria-hidden', 'true'); }
   var UNITS = { battery: '%', temperature: '°C', humidity: '%RH', nh3: 'ppm', h2s: 'ppm', distance: 'mm', remaining: '%', total_in: '', total_out: '', period_in: '', period_out: '' };

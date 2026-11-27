@@ -346,7 +346,7 @@
     if (p.face === 'E' || p.face === 'W') { if (p.face === 'W') g.scale(-1, 1); side(g, p, L, u, walk, sw, now, detail); }
     else frontBack(g, p, L, u, walk, sw, now, p.face === 'S', detail);
     g.restore();
-    if (p.kind === 'cleaner' && p.state !== 'idle' && S > 26) {
+    if (!RD.clean && p.kind === 'cleaner' && p.state !== 'idle' && S > 26) {
       var tag = p.name.split(' ')[0];
       g.font = '600 ' + Math.max(9, 0.17 * S) + 'px "Segoe UI", system-ui, sans-serif';
       var tw = g.measureText(tag).width + 8, ty = Y0 - H - 0.32 * S;
@@ -591,18 +591,21 @@
     var gs = w.devices.filter(function (d) { return d.model === 'GS301'; })[0];
     // VS350: ceiling unit + ToF cone to the floor
     var vx = X(c, w.vs.x), vy = Y(c, w.vs.y, w.vs.z), fy = Y(c, w.vs.y, 0);
+    if (!RD.clean) {
     g.beginPath(); g.moveTo(vx, vy); g.lineTo(vx - 0.85 * S, fy); g.ellipse(vx, fy, 0.85 * S, 0.85 * K * S * 0.5, 0, Math.PI, 0, true); g.closePath();
     var cg = g.createLinearGradient(0, vy, 0, fy); cg.addColorStop(0, 'rgba(53,198,244,0.16)'); cg.addColorStop(1, 'rgba(53,198,244,0.03)');
     g.fillStyle = cg; g.fill();
+    }
     sensorBox(g, vx, vy, Math.max(13, 0.2 * S), Math.max(8, 0.12 * S), '#f4f6f8', vs, now, 'VS350');
     // GS301 on the pillar
     var gx = X(c, w.gs.x), gy = Y(c, w.gs.y, w.gs.z);
-    sensorBox(g, gx, gy, Math.max(9, 0.13 * S), Math.max(13, 0.19 * S), '#f4f6f8', gs, now, 'GS301', statusCol(W.nh3, C.thresholds.nh3 * 0.75, C.thresholds.nh3));
+    sensorBox(g, gx, gy, Math.max(9, 0.13 * S), Math.max(13, 0.19 * S), '#f4f6f8', gs, now, 'GS301', RD.clean ? '#0aac23' : statusCol(W.nh3, C.thresholds.nh3 * 0.75, C.thresholds.nh3));
     // WS201 badges on the fascia above each cubicle door
     w.devices.forEach(function (d) {
       if (d.model !== 'WS201') return;
       var cb = d.cub, bx = X(c, cb.cx), by = Y(c, 1.6, 2.42), rem = W.tissue[d.id];
       var bw = Math.max(16, 0.34 * S), bh = Math.max(9, 0.17 * S);
+      if (RD.clean) { hit(bx, by, Math.max(bw, bh) * 0.65, d); return; } // real world: the WS201 is hidden inside the dispenser
       g.fillStyle = 'rgba(16,22,30,0.88)'; rr(g, bx - bw / 2, by - bh / 2, bw, bh, 3); g.fill();
       var col = rem == null ? '#8a9bb0' : rem < C.thresholds.tissueLow ? '#dc3c3d' : rem < 45 ? '#fbb315' : '#0aac23';
       g.fillStyle = 'rgba(255,255,255,0.15)'; g.fillRect(bx - bw / 2 + 3, by + bh / 2 - 4, bw - 6, 2);
@@ -624,6 +627,7 @@
   }
 
   function pulseFor(g, d, x, y, now) {
+    if (RD.clean) return;
     var ps = Sim.S.pulses;
     for (var i = 0; i < ps.length; i++) {
       if (ps[i].dev !== d) continue;
@@ -638,6 +642,7 @@
   function hit(x, y, r, d) { RD.hits.push({ x: x, y: y, r: Math.max(10, r), d: d }); }
 
   function drawFloorDecals(g, c, w, now) {
+    if (RD.clean) return;
     var S = c.S, v = w.vs;
     // VS350 counting line
     var fl = RD.flash[w.id] || 0, age = (now - fl) / 900, on = age >= 0 && age < 1;
@@ -654,7 +659,7 @@
     g.setTransform(RD.dpr, 0, 0, RD.dpr, 0, 0);
     g.clearRect(0, 0, RD.w, RD.h);
     g.drawImage(RD.bg.c, 0, 0, RD.w, RD.h);
-    RD.hits = [];
+    RD.hits = []; RD.wrHits = [];
     RD.flash = RD.flash || {};
     S0.fx = S0.fx.filter(function (f) { return now - f.t0 < 1400; });
     S0.pulses = S0.pulses.filter(function (p) { return now - p.t0 < 1200; });
@@ -669,7 +674,7 @@
         ell(g, X(c, wt.x), Y(c, wt.y), 0.75 * c.S, 0.75 * K * c.S, 'rgba(150,200,235,' + 0.22 * a + ')');
         ell(g, X(c, wt.x - 0.15), Y(c, wt.y - 0.1), 0.3 * c.S, 0.12 * K * c.S, 'rgba(255,255,255,' + 0.18 * a + ')');
       });
-      L.washrooms.forEach(function (w) { drawDoorLeaves(g, c, w); drawFloorDecals(g, c, w, now); });
+      L.washrooms.forEach(function (w) { drawDoorLeaves(g, c, w); drawFloorDecals(g, c, w, now); RD.wrHits.push({ w: w, x0: X(c, w.ox), x1: X(c, w.ox + w.w), y0: Y(c, 0, WALL) - 0.6 * c.S, y1: Y(c, 6.2) }); });
       var items = [];
       S0.people.forEach(function (p) { if (p.lvl === c.lv && p.y < 6.0) items.push({ y: p.y, p: p }); });
       L.washrooms.forEach(function (w) {
@@ -703,7 +708,7 @@
       var L = S0.levels[c.lv];
       L.washrooms.forEach(function (w) { drawSensors(g, c, w, now); });
       S0.fx.forEach(function (f) {
-        if (f.w.level !== c.lv) return;
+        if (RD.clean || f.w.level !== c.lv) return;
         var a = Math.max(0, (now - f.t0) / 1400), x = X(c, f.x), y = Y(c, f.w.vs.y, 2.0) - a * 22;
         g.globalAlpha = Math.max(0, 1 - a);
         g.font = '700 ' + Math.max(11, 0.2 * c.S) + 'px "Segoe UI", system-ui, sans-serif'; g.textAlign = 'center';
@@ -726,6 +731,7 @@
     g.fillStyle = '#35c6f4'; rr(g, X(c, -0.25), y - fs * 0.75, lvW, fs * 1.5, 4); g.fill();
     g.fillStyle = '#06121c'; g.fillText(lvTxt, X(c, -0.25) + 6, y);
     var minX = X(c, -0.25) + lvW + 0.35 * S + 10;
+    if (RD.clean) return;
     L.washrooms.forEach(function (w) {
       var W = Sim.Platform.wr[w.id], inside = Math.max(0, W.todayIn - W.todayOut);
       var cleaning = w.wetSign != null, odour = W.nh3 != null && W.nh3 >= C.thresholds.nh3;
@@ -760,6 +766,8 @@
     init: function (cv) { RD.cv = cv; RD.g = cv.getContext('2d'); resize(); new ResizeObserver(resize).observe(cv); },
     setView: function (v) { RD.view = v; layout(); RD.dirty = true; },
     frame: frame,
+    setClean: function (v) { RD.clean = v; },
+    pickWashroom: function (x, y) { var h = (RD.wrHits || []).filter(function (r) { return x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1; })[0]; return h ? h.w : null; },
     pick: function (x, y) { var best = null, bd = 1e9; RD.hits.forEach(function (h) { var d = Math.hypot(h.x - x, h.y - y); if (d < h.r && d < bd) { bd = d; best = h.d; } }); return best; }
   };
 })();

@@ -167,7 +167,7 @@ table.dt tr.click { cursor: pointer; } table.dt tr.click:hover td { background: 
 .counts b { color: var(--text); }
 
 /* drawer */
-.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(500px, 100vw); background: #0e151d; border-left: 1px solid var(--line-2); box-shadow: -20px 0 50px rgba(0,0,0,.5); transform: translateX(105%); transition: transform .25s ease; z-index: 40; display: flex; flex-direction: column; }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(500px, 100vw); background: #0e151d; border-left: 1px solid var(--line-2); box-shadow: -20px 0 50px rgba(0,0,0,.5); transform: translateX(105%); transition: transform .25s ease; z-index: 50; display: flex; flex-direction: column; }
 .drawer.open { transform: none; }
 .dr-h { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
 .dr-h h3 { margin: 0; font-size: 16px; flex: 1; }
@@ -239,6 +239,39 @@ body[data-mode="live"] .scene-wrap { min-height: 480px; }
   body[data-mode="live"] .scene-wrap { min-height: 420px; }
   .modes button { padding: 6px 10px; }
 }
+/* live floor looks like the real place: no data overlays */
+body[data-mode="live"] .kpis, body[data-mode="live"] .cards, body[data-mode="live"] .scene .legend { display: none; }
+body[data-mode="live"] main.grid { grid-template-rows: minmax(0, 1fr); grid-template-areas: "scene"; }
+.scene .hint-live { display: none; color: var(--muted); font-size: 12px; }
+body[data-mode="live"] .scene .hint { display: none; } body[data-mode="live"] .scene .hint-live { display: inline; }
+/* values that just changed */
+.chg { animation: chg 1.2s ease-out; }
+@keyframes chg { 0% { color: #7fdcff; text-shadow: 0 0 10px rgba(53,198,244,.7); } 100% { text-shadow: none; } }
+/* washroom pop-up */
+.modal { position: fixed; inset: 0; z-index: 45; display: none; place-items: center; background: rgba(3,6,10,.55); backdrop-filter: blur(3px); padding: 16px; }
+.modal.open { display: grid; }
+.mbox { width: min(980px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; background: #0e151d; border: 1px solid var(--line-2); border-radius: 16px; box-shadow: 0 30px 80px rgba(0,0,0,.6); animation: pop .2s ease-out; }
+@keyframes pop { from { transform: scale(.97); opacity: 0; } to { transform: none; opacity: 1; } }
+.mh { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: #0e151d; z-index: 1; }
+.mh h3 { margin: 0; font-size: 18px; } .mh .sub { color: var(--muted); font-size: 13px; flex: 1; }
+.live-dot { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--good-t); font-weight: 650; }
+.live-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--good); animation: ping 2s infinite; }
+.mb2 { padding: 14px 16px 18px; display: grid; gap: 14px; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.tile .l { color: var(--muted); font-size: 12px; } .tile .v { font: 650 26px/1.2 var(--sans); font-variant-numeric: tabular-nums; } .tile .v small { font-size: 13px; color: var(--muted); font-weight: 500; margin-left: 3px; } .tile .s { font-size: 12px; color: var(--dim); }
+.msec h4 { margin: 0 0 8px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .7px; }
+.cubs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.cub { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; cursor: pointer; }
+.cub:hover, .srow:hover { border-color: var(--accent); }
+.cub .ctop { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+.cub .pct { font: 650 22px/1.2 var(--sans); font-variant-numeric: tabular-nums; }
+.cub .bar { height: 6px; border-radius: 3px; background: #223040; overflow: hidden; margin-top: 4px; } .cub .bar i { display: block; height: 100%; border-radius: 3px; transition: width .6s; }
+.srows { display: grid; gap: 6px; }
+.srow { display: grid; grid-template-columns: 118px 64px 1fr auto; gap: 10px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font-size: 12px; cursor: pointer; }
+.srow .v { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .srow .ago { color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mcols { display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; }
+@media (max-width: 760px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .mcols { grid-template-columns: 1fr; } .srow { grid-template-columns: 1fr auto; } .srow .v { grid-column: 1 / -1; } }
 @media (prefers-reduced-motion: reduce) { .pill .dot, .up, .toast { animation: none; } .drawer { transition: none; } }
 </style>
 </head>
@@ -289,7 +322,7 @@ body[data-mode="live"] .scene-wrap { min-height: 480px; }
         <span><i class="lg-ws"></i>WS201 tissue level (in dispenser)</span>
         <span><i class="lg-door"></i>Door indicator engaged</span>
       </div>
-      <span class="sp"></span><span class="hint">Click any sensor to inspect its payload</span>
+      <span class="sp"></span><span class="hint">Click a washroom for all its live values · click a sensor for its payload</span><span class="hint-live">Tap any washroom to see its live data</span>
     </div>
     <div class="scene-wrap">
       <canvas id="scene" aria-label="Animated cutaway view of the four washrooms with people and sensors"></canvas>
@@ -341,6 +374,12 @@ body[data-mode="live"] .scene-wrap { min-height: 480px; }
   <div class="dr-h"><span class="mb" id="drModel"></span><h3 id="drTitle"></h3><button class="x" id="drClose" aria-label="Close device details">×</button></div>
   <div class="dr-b" id="drBody"></div>
 </aside>
+<div class="modal" id="wrModal" role="dialog" aria-modal="true" aria-labelledby="wrTitle">
+  <div class="mbox">
+    <div class="mh"><span class="gic" id="wrIcon"></span><h3 id="wrTitle"></h3><span class="sub" id="wrSub"></span><span class="live-dot">LIVE</span><span class="st" id="wrSt"></span><button class="x" id="wrClose" aria-label="Close">×</button></div>
+    <div class="mb2" id="wrBody"></div>
+  </div>
+</div>
 <div id="toasts" aria-live="polite"></div>
 <div class="ctip" id="ctip"></div>
 <pre id="__diag" hidden></pre>
