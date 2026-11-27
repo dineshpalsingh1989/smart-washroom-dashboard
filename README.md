@@ -8,9 +8,13 @@ A live, animated digital-twin dashboard of the Milesight smart washroom deployme
 
 The app has two pages, switched with the tabs at the top:
 
-**Data centre** (default): live KPIs, washroom status, LoRaWAN uplinks, charts and work orders. Values flash as they change. Click a washroom card, or a washroom in the small live preview, to pop up all of its live values.
+**Data centre** (default): the facility operations room. Staff sit at desks with monitors, a supervisor walks the floor, and a video wall shows live monitoring screens: washroom status, NH₃, footfall, the live digital-twin feed, key indicators, LoRaWAN uplinks and work orders. A red beacon flashes when a new alert comes in. Click any wall screen or desk monitor to pop up its full live data.
 
 ![Data centre](docs/dashboard.png)
+
+Clicking a screen opens its panel full size, live:
+
+![Screen pop-up](docs/screen-popup.png)
 
 **Live floor**: full screen and clean, like the real place: people and washrooms only, no numbers on screen. Tap any washroom to pop up its live data.
 
@@ -57,6 +61,7 @@ URL options:
 | `speed` | `?speed=10` | Simulation speed: 0, 1, 2, 5, 10, 30 or 60 |
 | `mode` | `?mode=live` | Open the full-screen Live floor page instead of the Data centre |
 | `view` | `?view=L1` | `ALL`, `L1` or `L2` |
+| `screen` | `?screen=net` | Open a Data centre screen pop-up (`kpi`, `wr`, `foot`, `nh3`, `net`, `wo`, `live`) |
 | `wr` | `?wr=F1` | Open a washroom's live pop-up (`M1`, `F1`, `M2`, `F2`) |
 | `device` | `?device=PSENSOR-012` | Open a sensor's payload panel |
 | `selftest` | `?selftest` | Run the codec round-trip self-test (result in the console) |
@@ -75,7 +80,8 @@ js/codec.js      Milesight GS301 / WS201 / VS350 encoder + decoder
 js/world.js      site config, floor layout, people appearance
 js/sim.js        visitors, cleaners, odour/tissue model, uplinks, alert rules
 js/render.js     2.5D cutaway renderer (canvas)
-js/ui.js         KPIs, stream, drawer, charts, work orders
+js/office.js     operations-room scene with the video wall
+js/ui.js         KPIs, stream, drawer, charts, work orders, pop-ups
 assets/          installation photos from site
 docs/            README screenshots
 ```

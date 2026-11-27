@@ -767,6 +767,7 @@
     setView: function (v) { RD.view = v; layout(); RD.dirty = true; },
     frame: frame,
     setClean: function (v) { RD.clean = v; },
+    drawPerson: drawPerson, // reused by the operations-room scene
     pickWashroom: function (x, y) { var h = (RD.wrHits || []).filter(function (r) { return x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1; })[0]; return h ? h.w : null; },
     pick: function (x, y) { var best = null, bd = 1e9; RD.hits.forEach(function (h) { var d = Math.hypot(h.x - x, h.y - y); if (d < h.r && d < bd) { bd = d; best = h.d; } }); return best; }
   };

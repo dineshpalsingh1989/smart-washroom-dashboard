@@ -61,13 +61,15 @@
     buildSpeed(); buildKpis(); buildCards(); buildCharts();
     wireScene(); wireNet(); wireDrawer();
     if (/^(ALL|L1|L2)$/.test(qs.get('view') || '')) setView(qs.get('view'));
-    if (qs.get('mode') === 'live') setMode('live');
+    Office.init($('officeCv'), $('scene'), openScreen);
+    setMode(qs.get('mode') === 'live' ? 'live' : 'data');
+    if (SCREENS[qs.get('screen')]) openScreen(qs.get('screen'));
     openWr(Sim.S.washrooms.filter(function (w) { return w.id === qs.get('wr'); })[0]);
     var dq = Sim.S.devices.filter(function (d) { return d.id === qs.get('device'); })[0];
     if (dq) openDrawer(dq);
     rebuildStream();
     Pf.on('uplink', onUplink);
-    Pf.on('order', function (o) { toast(o); woDirty = true; });
+    Pf.on('order', function (o) { toast(o); woDirty = true; Office.alert(); });
     Pf.on('orderUpdate', function (o) { woDirty = true; if (o.status === 'Resolved' && speed <= 10) toastResolved(o); });
     updateUi(); renderOrders(); drawCharts();
     writeDiag({ ffMs: Math.round(Sim.S.ffMs) });
@@ -80,6 +82,7 @@
     var dt = Math.min(0.1, (now - last) / 1000); last = now;
     if (speed > 0) Sim.advance(dt * speed);
     Render.frame(now);
+    if (mode === 'data') Office.frame(now);
     flushRows();
     frames++; if (now - fpsT > 1000) { fps = frames; frames = 0; fpsT = now; }
     if (now - lastUi > 250) { updateUi(); lastUi = now; if (woDirty) { renderOrders(); woDirty = false; } }
@@ -106,7 +109,7 @@
     });
     setSpeed(speed);
     $('jump').onchange = function () { var v = this.value; if (!v) return; qs.set('t', v); qs.set('speed', speed || 1); location.search = qs.toString(); };
-    document.addEventListener('keydown', function (e) { if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); setSpeed(speed ? 0 : 1); } if (e.key === 'Escape') { if ($('drawer').classList.contains('open')) closeDrawer(); else closeWr(); } });
+    document.addEventListener('keydown', function (e) { if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); setSpeed(speed ? 0 : 1); } if (e.key === 'Escape') { if ($('drawer').classList.contains('open')) closeDrawer(); else if (wrOpen) closeWr(); else closePanels(); } });
   }
   function setSpeed(s) { speed = s; [].forEach.call($('speed').children, function (b) { b.setAttribute('aria-pressed', String(+b.dataset.s === s)); }); }
 
@@ -215,8 +218,8 @@
     });
     cv.addEventListener('mouseleave', function () { tip.style.display = 'none'; Render.RD.hover = null; });
     // a sensor opens its payload; anywhere else on the small preview opens the full live floor
-    cv.addEventListener('click', function (e) { var r = cv.getBoundingClientRect(), d = Render.pick(e.clientX - r.left, e.clientY - r.top); if (d) return openDrawer(d); var w = Render.pickWashroom(e.clientX - r.left, e.clientY - r.top); if (w) openWr(w); else if (mode === 'data') setMode('live'); });
-    $('expand').onclick = function () { setMode(mode === 'data' ? 'live' : 'data'); };
+    cv.addEventListener('click', function (e) { var r = cv.getBoundingClientRect(), d = Render.pick(e.clientX - r.left, e.clientY - r.top); if (d) return openDrawer(d); var w = Render.pickWashroom(e.clientX - r.left, e.clientY - r.top); if (w) openWr(w); });
+    $('pnClose').onclick = closePanels; $('pnModal').onclick = function (e) { if (e.target === this) closePanels(); };
     [].forEach.call($('modes').children, function (b) { b.onclick = function () { setMode(b.dataset.mode); }; });
   }
 
@@ -224,12 +227,39 @@
   function setMode(m) {
     mode = m;
     document.body.dataset.mode = m;
-    Render.setClean(m === 'live');
+    Render.setClean(true); // floor views look like the real place; data lives on the screens and pop-ups
+    closePanels();
+    if (m === 'data') $('dock').appendChild(scenePanel()); else document.querySelector('main.grid').prepend(scenePanel());
     [].forEach.call($('modes').children, function (b) { b.setAttribute('aria-selected', String(b.dataset.mode === m)); });
-    $('expand').textContent = m === 'data' ? '⤢ Open full live floor' : '⤡ Back to data centre';
     if (m === 'data') { qs.delete('mode'); } else qs.set('mode', m);
     history.replaceState(null, '', '?' + qs.toString());
     requestAnimationFrame(drawCharts); // charts were hidden in live mode, redraw at their new size
+  }
+  function scenePanel() { return document.querySelector('section.scene'); }
+
+  // ---------- screen pop-up: moves the real panels into a modal and back ----------
+  var SCREENS = {
+    kpi: ['Key indicators', 'All washrooms · from VS350, GS301 and WS201 uplinks', ['#kpis', '#cards']],
+    wr: ['Washroom status', 'Click a washroom for every live value', ['#cards', '#kpis']],
+    foot: ['Footfall today', 'VS350 people IN per hour, male vs female', ['section.foot']],
+    nh3: ['Odour · NH₃ today', 'GS301 ammonia per washroom with the alert threshold', ['section.nh3']],
+    net: ['LoRaWAN uplinks', 'Live frames from all 24 sensors via ' + C.gateway.id, ['section.net']],
+    wo: ['Alerts & work orders', 'Raised by sensor thresholds, handled by the cleaning team', ['section.orders']],
+    live: ['Live floor · digital twin', 'Tap a washroom for its live values, or a sensor for its payload', ['section.scene']]
+  };
+  var moved = [];
+  function openScreen(key) {
+    closePanels();
+    var sc = SCREENS[key];
+    $('pnTitle').textContent = sc[0]; $('pnSub').textContent = sc[1];
+    sc[2].forEach(function (sel) { var el = document.querySelector(sel); moved.push([el, el.parentNode, el.nextSibling]); $('pnBody').appendChild(el); });
+    $('pnModal').classList.add('open'); $('pnClose').focus();
+    requestAnimationFrame(drawCharts);
+  }
+  function closePanels() {
+    moved.reverse().forEach(function (m) { m[1].insertBefore(m[0], m[2]); });
+    moved = [];
+    $('pnModal').classList.remove('open');
   }
 
   // ---------- uplink stream ----------
