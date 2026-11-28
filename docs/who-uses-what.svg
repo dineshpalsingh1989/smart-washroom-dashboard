@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 470" width="1200" height="470" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <title>Who uses what</title>
+  <defs><filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#1b2333" flood-opacity=".18"/></filter></defs>
+  <rect width="1200" height="470" rx="28" fill="#fff8ec"/>
+  <text x="600" y="48" text-anchor="middle" font-size="30" font-weight="800" fill="#1b2333">Who uses what</text>
+  <text x="600" y="75" text-anchor="middle" font-size="16" fill="#5b6478">four people, four screens, one box</text>
+
+  <!-- person helper: head + body drawn per card -->
+  <g font-size="13.5" fill="#1b2333">
+    <!-- 1 installer -->
+    <g filter="url(#sh)"><rect x="30" y="100" width="270" height="340" rx="22" fill="#e6f3ff" stroke="#1b2333" stroke-width="3"/></g>
+    <g transform="translate(165 165)"><circle r="26" fill="#d9a37a" stroke="#1b2333" stroke-width="2.5"/><path d="M-27 -6 q27 -36 54 0 z" fill="#f2b705" stroke="#1b2333" stroke-width="2.5"/><rect x="-30" y="-9" width="60" height="8" rx="4" fill="#f2b705" stroke="#1b2333" stroke-width="2"/><circle cx="-8" cy="6" r="3" fill="#1b2333"/><circle cx="8" cy="6" r="3" fill="#1b2333"/><path d="M-7 15 q7 5 14 0" stroke="#1b2333" stroke-width="2" fill="none"/></g>
+    <text x="165" y="226" text-anchor="middle" font-size="18" font-weight="800">Installer</text>
+    <text x="165" y="247" text-anchor="middle" fill="#5b6478">once, on site</text>
+    <text x="50" y="280">⬇ runs the one-line installer</text>
+    <text x="50" y="304">📡 points the gateway (card)</text>
+    <text x="50" y="328">🔌 assigns each new sensor</text>
+    <text x="50" y="352">📷 adds where-installed photos</text>
+    <text x="50" y="376">✥ drags sensors into place</text>
+    <rect x="50" y="396" width="230" height="28" rx="14" fill="#1b2333"/><text x="165" y="415" text-anchor="middle" fill="#fff" font-weight="700">Setup page</text>
+
+    <!-- 2 supervisor -->
+    <g filter="url(#sh)"><rect x="320" y="100" width="270" height="340" rx="22" fill="#efe8ff" stroke="#1b2333" stroke-width="3"/></g>
+    <g transform="translate(455 165)"><circle r="26" fill="#f2c9a0" stroke="#1b2333" stroke-width="2.5"/><path d="M-26 -4 q4 -30 26 -26 q22 -4 26 26 q-8 -14 -26 -14 q-18 0 -26 14z" fill="#3a2a1f"/><circle cx="-8" cy="6" r="3" fill="#1b2333"/><circle cx="8" cy="6" r="3" fill="#1b2333"/><path d="M-7 15 q7 5 14 0" stroke="#1b2333" stroke-width="2" fill="none"/><path d="M-6 28 l6 12 l6 -12z" fill="#e8634a" stroke="#1b2333" stroke-width="1.5"/></g>
+    <text x="455" y="226" text-anchor="middle" font-size="18" font-weight="800">Supervisor</text>
+    <text x="455" y="247" text-anchor="middle" fill="#5b6478">every day</text>
+    <text x="340" y="280">📊 response &amp; cleaning times</text>
+    <text x="340" y="304">🧠 what each agent learned</text>
+    <text x="340" y="328">🚨 "nobody responded"</text>
+    <text x="340" y="352">🔧 "call maintenance"</text>
+    <text x="340" y="376">📋 daily report on Telegram</text>
+    <rect x="340" y="396" width="230" height="28" rx="14" fill="#6d4bb3"/><text x="455" y="415" text-anchor="middle" fill="#fff" font-weight="700">Agents page + Telegram</text>
+
+    <!-- 3 cleaner -->
+    <g filter="url(#sh)"><rect x="610" y="100" width="270" height="340" rx="22" fill="#dff6e8" stroke="#1b2333" stroke-width="3"/></g>
+    <g transform="translate(745 165)"><circle r="26" fill="#c98e62" stroke="#1b2333" stroke-width="2.5"/><path d="M-27 -2 q27 -40 54 0 q0 6 -4 10 q-23 -20 -46 0 q-4 -4 -4 -10z" fill="#2f7f86" stroke="#1b2333" stroke-width="2"/><circle cx="-8" cy="8" r="3" fill="#1b2333"/><circle cx="8" cy="8" r="3" fill="#1b2333"/><path d="M-7 17 q7 5 14 0" stroke="#1b2333" stroke-width="2" fill="none"/></g>
+    <text x="745" y="226" text-anchor="middle" font-size="18" font-weight="800">Cleaner</text>
+    <text x="745" y="247" text-anchor="middle" fill="#5b6478">on their phone</text>
+    <text x="630" y="280">🔴 "Please clean L1 Male:</text>
+    <text x="630" y="300">     NH₃ 5.4 ppm"</text>
+    <text x="630" y="328">👆 Accept → Start → Done</text>
+    <text x="630" y="352">✅ "Confirmed clean. Thank you!"</text>
+    <text x="630" y="376">↩ "Not clean yet: please recheck"</text>
+    <rect x="630" y="396" width="230" height="28" rx="14" fill="#18a058"/><text x="745" y="415" text-anchor="middle" fill="#fff" font-weight="700">Phone link + Telegram</text>
+
+    <!-- 4 control room -->
+    <g filter="url(#sh)"><rect x="900" y="100" width="270" height="340" rx="22" fill="#1d2733" stroke="#1b2333" stroke-width="3"/></g>
+    <g transform="translate(1035 165)"><rect x="-44" y="-30" width="88" height="56" rx="6" fill="#0e1b2a" stroke="#35c6f4" stroke-width="2"/><path d="M-36 14 l14 -14 l10 6 l16 -20 l14 10 l18 -8" fill="none" stroke="#35c6f4" stroke-width="2.5"/><rect x="-10" y="26" width="20" height="10" fill="#3b4a5c"/></g>
+    <text x="1035" y="226" text-anchor="middle" font-size="18" font-weight="800" fill="#fff">Control room</text>
+    <text x="1035" y="247" text-anchor="middle" fill="#93a4b8">on the wall screen</text>
+    <g fill="#e3ebf5">
+      <text x="920" y="280">🖥 Data centre video wall</text>
+      <text x="920" y="304">💬 agents talk at their desks</text>
+      <text x="920" y="328">🚶 people walk in for real</text>
+      <text x="920" y="352">🧹 cleaners walk to the job</text>
+      <text x="920" y="376">💾 memory bar in the header</text>
+    </g>
+    <rect x="920" y="396" width="230" height="28" rx="14" fill="#35c6f4"/><text x="1035" y="415" text-anchor="middle" fill="#06121c" font-weight="700">Data centre + Live floor</text>
+  </g>
+</svg>

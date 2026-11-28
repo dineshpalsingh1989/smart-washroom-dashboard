@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" width="1200" height="520" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <title>Get running in 3 steps</title>
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#33415c"/></marker>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#1b2333" flood-opacity=".18"/></filter>
+  </defs>
+  <rect width="1200" height="520" rx="28" fill="#fff8ec"/>
+  <text x="600" y="50" text-anchor="middle" font-size="30" font-weight="800" fill="#1b2333">Get running in 3 steps</text>
+  <text x="600" y="78" text-anchor="middle" font-size="16" fill="#5b6478">about 10 minutes · no programming</text>
+
+  <!-- STEP 1 -->
+  <g filter="url(#sh)"><rect x="30" y="105" width="350" height="370" rx="22" fill="#e6f3ff" stroke="#1b2333" stroke-width="3"/></g>
+  <circle cx="64" cy="138" r="20" fill="#1b2333"/><text x="64" y="145" text-anchor="middle" font-size="21" font-weight="800" fill="#fff">1</text>
+  <text x="94" y="145" font-size="20" font-weight="800" fill="#1b2333">Run one command</text>
+  <!-- laptop -->
+  <rect x="70" y="175" width="270" height="160" rx="10" fill="#1d2733" stroke="#1b2333" stroke-width="3"/>
+  <rect x="82" y="187" width="246" height="136" rx="4" fill="#0e1b2a"/>
+  <text x="92" y="210" font-family="Consolas, monospace" font-size="12" fill="#7ee08f">&gt; irm …/install.ps1 | iex</text>
+  <text x="92" y="232" font-family="Consolas, monospace" font-size="12" fill="#c9d6e3">Installing Node.js…  ✓</text>
+  <text x="92" y="252" font-family="Consolas, monospace" font-size="12" fill="#c9d6e3">Downloading the box… ✓</text>
+  <text x="92" y="272" font-family="Consolas, monospace" font-size="12" fill="#c9d6e3">Creating logins…     ✓</text>
+  <text x="92" y="300" font-family="Consolas, monospace" font-size="12" fill="#ffd27a">Open http://192.168.0.50:8080</text>
+  <path d="M50 335 H360 l-18 22 H68z" fill="#c9d0da" stroke="#1b2333" stroke-width="3" stroke-linejoin="round"/>
+  <text x="205" y="392" text-anchor="middle" font-size="14" fill="#1b2333">Windows: <tspan font-weight="800">PowerShell</tspan> · Pi / Linux: <tspan font-weight="800">Terminal</tspan></text>
+  <text x="205" y="414" text-anchor="middle" font-size="14" fill="#1b2333">or Docker</text>
+  <rect x="80" y="428" width="250" height="30" rx="15" fill="#18a058"/>
+  <text x="205" y="448" text-anchor="middle" font-size="13.5" font-weight="700" fill="#fff">starts by itself after a reboot</text>
+
+  <path d="M386 290 H422" stroke="#33415c" stroke-width="4" marker-end="url(#ar)"/>
+
+  <!-- STEP 2 -->
+  <g filter="url(#sh)"><rect x="425" y="105" width="350" height="370" rx="22" fill="#efe8ff" stroke="#1b2333" stroke-width="3"/></g>
+  <circle cx="459" cy="138" r="20" fill="#1b2333"/><text x="459" y="145" text-anchor="middle" font-size="21" font-weight="800" fill="#fff">2</text>
+  <text x="489" y="145" font-size="20" font-weight="800" fill="#1b2333">Point the gateway</text>
+  <!-- gateway -->
+  <g transform="translate(470 200)">
+    <rect width="96" height="62" rx="12" fill="#fff" stroke="#1b2333" stroke-width="3"/>
+    <path d="M18 0 v-28 M78 0 v-28" stroke="#1b2333" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="48" cy="31" r="6" fill="#18a058"/>
+    <text x="48" y="86" text-anchor="middle" font-size="14" font-weight="800" fill="#1b2333">Milesight gateway</text>
+  </g>
+  <path d="M572 230 C620 230 620 230 660 230" stroke="#c9a7ff" stroke-width="5" stroke-dasharray="9 6" marker-end="url(#ar)"/>
+  <text x="615" y="218" text-anchor="middle" font-size="13" font-weight="800" fill="#6d4bb3">MQTT</text>
+  <!-- box -->
+  <g transform="translate(664 196)">
+    <rect width="84" height="70" rx="10" fill="#1d2733" stroke="#1b2333" stroke-width="3"/>
+    <circle cx="22" cy="20" r="5" fill="#35c6f4"/><circle cx="40" cy="20" r="5" fill="#7ee08f"/>
+    <rect x="14" y="40" width="56" height="6" rx="3" fill="#3b4a5c"/><rect x="14" y="52" width="40" height="6" rx="3" fill="#3b4a5c"/>
+    <text x="42" y="92" text-anchor="middle" font-size="14" font-weight="800" fill="#1b2333">the box</text>
+  </g>
+  <!-- card -->
+  <rect x="455" y="310" width="290" height="120" rx="12" fill="#fff" stroke="#1b2333" stroke-width="2"/>
+  <text x="470" y="333" font-size="13.5" font-weight="800" fill="#1b2333">Gateway connection card tells you:</text>
+  <text x="470" y="356" font-family="Consolas, monospace" font-size="13" fill="#1b2333">Broker  192.168.0.50</text>
+  <text x="470" y="376" font-family="Consolas, monospace" font-size="13" fill="#1b2333">Port    1883</text>
+  <text x="470" y="396" font-family="Consolas, monospace" font-size="13" fill="#1b2333">Login   gateway / ••••••</text>
+  <text x="470" y="419" font-size="13" font-weight="800" fill="#18a058">● Receiving · last message 2 s ago</text>
+  <text x="600" y="455" text-anchor="middle" font-size="13" fill="#5b6478">type these into the gateway's MQTT page</text>
+
+  <path d="M781 290 H817" stroke="#33415c" stroke-width="4" marker-end="url(#ar)"/>
+
+  <!-- STEP 3 -->
+  <g filter="url(#sh)"><rect x="820" y="105" width="350" height="370" rx="22" fill="#dff6e8" stroke="#1b2333" stroke-width="3"/></g>
+  <circle cx="854" cy="138" r="20" fill="#1b2333"/><text x="854" y="145" text-anchor="middle" font-size="21" font-weight="800" fill="#fff">3</text>
+  <text x="884" y="145" font-size="20" font-weight="800" fill="#1b2333">Power on and assign</text>
+  <!-- sensor pops up -->
+  <g transform="translate(860 182)">
+    <rect width="46" height="58" rx="9" fill="#fff" stroke="#1b2333" stroke-width="3"/>
+    <rect x="12" y="12" width="22" height="3" fill="#9aa3ad"/><rect x="12" y="19" width="22" height="3" fill="#9aa3ad"/><circle cx="23" cy="42" r="4" fill="#18a058"/>
+    <path d="M54 8 q14 -10 0 -20 M62 14 q24 -18 0 -36" fill="none" stroke="#e8634a" stroke-width="3" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(948 168)"><rect width="196" height="48" rx="12" fill="#fff" stroke="#1b2333" stroke-width="2"/>
+    <text x="14" y="21" font-size="13" font-weight="800" fill="#e8634a">New device!</text>
+    <text x="14" y="39" font-size="12.5" fill="#1b2333">24E1245A… looks like GS301</text></g>
+  <!-- assign form -->
+  <rect x="850" y="262" width="292" height="44" rx="10" fill="#fff" stroke="#1b2333" stroke-width="2"/>
+  <rect x="860" y="272" width="62" height="24" rx="6" fill="#e9edf3"/><text x="891" y="289" text-anchor="middle" font-size="12" fill="#1b2333">GS301 ▾</text>
+  <rect x="928" y="272" width="72" height="24" rx="6" fill="#e9edf3"/><text x="964" y="289" text-anchor="middle" font-size="12" fill="#1b2333">M1 ▾</text>
+  <rect x="1006" y="272" width="62" height="24" rx="6" fill="#e9edf3"/><text x="1037" y="289" text-anchor="middle" font-size="12" fill="#1b2333">Pillar</text>
+  <rect x="1074" y="272" width="60" height="24" rx="6" fill="#17324a"/><text x="1104" y="289" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">Assign</text>
+  <!-- hand cursor -->
+  <path d="M1112 300 l0 22 l6 -5 l4 9 l5 -2 l-4 -9 l8 0z" fill="#fff" stroke="#1b2333" stroke-width="2" stroke-linejoin="round"/>
+  <!-- robot agent -->
+  <g transform="translate(905 360)">
+    <rect x="-28" y="-26" width="56" height="48" rx="14" fill="#ffd76a" stroke="#1b2333" stroke-width="2.5"/>
+    <circle cx="-10" cy="-6" r="5" fill="#1b2333"/><circle cx="10" cy="-6" r="5" fill="#1b2333"/>
+    <path d="M-9 8 q9 7 18 0" stroke="#1b2333" stroke-width="2.5" fill="none"/>
+    <path d="M0 -26 v-9" stroke="#1b2333" stroke-width="2.5"/><circle cy="-37" r="4" fill="#18a058"/>
+  </g>
+  <g transform="translate(950 330)"><rect width="200" height="56" rx="12" fill="#fff" stroke="#1b2333" stroke-width="2"/>
+    <path d="M0 26 l-12 6 l12 6z" fill="#fff" stroke="#1b2333" stroke-width="2"/>
+    <text x="12" y="24" font-size="13" font-weight="800" fill="#1b2333">Agent M1:</text>
+    <text x="12" y="43" font-size="12.5" fill="#1b2333">"Got it, I'm watching it now."</text></g>
+  <text x="995" y="430" text-anchor="middle" font-size="13" fill="#5b6478">optional: 📷 add a photo · ✥ drag it to</text>
+  <text x="995" y="448" text-anchor="middle" font-size="13" fill="#5b6478">its real place on the Live floor</text>
+</svg>
