@@ -1,0 +1,59 @@
+# When a release is published: test, then attach the ready-to-run zip (used by the install scripts)
+# and publish the Docker image to GitHub Packages (ghcr.io) for PCs (amd64) and Raspberry Pi (arm64).
+name: Release packages
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: write
+  packages: write
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install and test
+        run: cd server && npm ci --omit=dev && node test.js
+      - name: Build smart-washroom-box.zip
+        run: |
+          mkdir -p out/smart-washroom-box
+          cp -R index.html ops.html js assets server README.md install.sh install.ps1 docker-compose.yml Dockerfile out/smart-washroom-box/
+          cd out && zip -qr ../smart-washroom-box.zip smart-washroom-box
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        run: gh release upload "${{ github.event.release.tag_name }}" smart-washroom-box.zip --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smart-washroom-box
+          path: smart-washroom-box.zip
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

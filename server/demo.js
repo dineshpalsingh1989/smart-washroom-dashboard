@@ -1,5 +1,5 @@
 /* Fake gateway for trying the box without hardware: publishes Milesight-format uplinks (UG6x JSON) to the broker.
- * Usage: node demo.js [host] [mqttPort] [--http=8080] [--assign=M1,F1,M2]   (MQTT_USER / MQTT_PASS env if the broker has a login)
+ * Usage: node demo.js [host] [mqttPort] [--http=8080] [--assign=M1,F1,M2]   (MQTT_USER / MQTT_PASS and ADMIN_PASSWORD env if the box has logins)
  * Sensors not in --assign show up under "New devices" for you to assign. When a job is "cleaning", that washroom's fake air clears and rolls refill. */
 import { connect } from 'node:net';
 import { createRequire } from 'node:module';
@@ -42,7 +42,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   // 4 washrooms × (people counter, odour sensor, 2 tissue sensors). EUI ends with washroom number + sensor number.
   const WR = ['M1', 'F1', 'M2', 'F2'].map((id, n) => ({ id, nh3: 0.8 + Math.random(), rolls: [30 + Math.random() * 40, 40 + Math.random() * 50], tin: 1000 * (n + 1), tout: 1000 * (n + 1),
     eui: { VS350: `24E124D3500000${n + 1}1`, GS301: `24E1245A300000${n + 1}2`, WS1: `24E1246B100000${n + 1}3`, WS2: `24E1246B100000${n + 1}4` } }));
-  const api = (p, body) => fetch(web + p, body ? { method: 'POST', body: JSON.stringify(body) } : {}).then(r => r.json());
+  // same login as the web page when the box has ADMIN_PASSWORD set
+  const headers = { 'content-type': 'application/json', ...(process.env.ADMIN_PASSWORD ? { authorization: 'Basic ' + Buffer.from('admin:' + process.env.ADMIN_PASSWORD).toString('base64') } : {}) };
+  const api = (p, body) => fetch(web + p, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers }).then(r => r.json());
 
   // --assign=M1,F1  : install those washrooms' sensors straight away (others wait in "New devices" for you to assign).
   for (const w of WR.filter(w => (opt.assign || '').split(',').includes(w.id))) {

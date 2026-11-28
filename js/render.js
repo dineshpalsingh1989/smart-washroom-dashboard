@@ -589,27 +589,37 @@
   // ---------- sensors overlay ----------
   function statusCol(v, warn, bad) { return v == null ? '#8a9bb0' : v >= bad ? '#dc3c3d' : v >= warn ? '#fbb315' : '#0aac23'; }
 
+  // Where a sensor is drawn: where the user dragged it (d.pos, live mode), else its standard mount point.
+  function anchor(d) {
+    if (d.pos) return d.pos;
+    var w = d.wr;
+    return d.model === 'VS350' ? { x: w.vs.x, y: w.vs.y, z: w.vs.z } : d.model === 'GS301' ? { x: w.gs.x, y: w.gs.y, z: w.gs.z } : { x: d.cub.cx, y: 1.6, z: 2.42 };
+  }
+  // live mode draws only the sensors that are really installed
+  function shown(d) { return d && (!Sim.S.live || d.mapped); }
+
   function drawSensors(g, c, w, now) {
     var S = c.S, Pf = Sim.Platform, W = Pf.wr[w.id];
     var vs = w.devices.filter(function (d) { return d.model === 'VS350'; })[0];
     var gs = w.devices.filter(function (d) { return d.model === 'GS301'; })[0];
     // VS350: ceiling unit + ToF cone to the floor
-    var vx = X(c, w.vs.x), vy = Y(c, w.vs.y, w.vs.z), fy = Y(c, w.vs.y, 0);
+    var va = anchor(vs), vx = X(c, va.x), vy = Y(c, va.y, va.z), fy = Y(c, va.y, 0);
+    if (shown(vs)) {
     if (!RD.clean) {
     g.beginPath(); g.moveTo(vx, vy); g.lineTo(vx - 0.85 * S, fy); g.ellipse(vx, fy, 0.85 * S, 0.85 * K * S * 0.5, 0, Math.PI, 0, true); g.closePath();
     var cg = g.createLinearGradient(0, vy, 0, fy); cg.addColorStop(0, 'rgba(53,198,244,0.16)'); cg.addColorStop(1, 'rgba(53,198,244,0.03)');
     g.fillStyle = cg; g.fill();
     }
     sensorBox(g, vx, vy, Math.max(13, 0.2 * S), Math.max(8, 0.12 * S), '#f4f6f8', vs, now, 'VS350');
+    }
     // GS301 on the pillar
-    var gx = X(c, w.gs.x), gy = Y(c, w.gs.y, w.gs.z);
-    sensorBox(g, gx, gy, Math.max(9, 0.13 * S), Math.max(13, 0.19 * S), '#f4f6f8', gs, now, 'GS301', RD.clean ? '#0aac23' : statusCol(W.nh3, C.thresholds.nh3 * 0.75, C.thresholds.nh3));
+    var ga = anchor(gs), gx = X(c, ga.x), gy = Y(c, ga.y, ga.z);
+    if (shown(gs)) sensorBox(g, gx, gy, Math.max(9, 0.13 * S), Math.max(13, 0.19 * S), '#f4f6f8', gs, now, 'GS301', RD.clean ? '#0aac23' : statusCol(W.nh3, C.thresholds.nh3 * 0.75, C.thresholds.nh3));
     // WS201 badges on the fascia above each cubicle door
     w.devices.forEach(function (d) {
-      if (d.model !== 'WS201') return;
-      var cb = d.cub, bx = X(c, cb.cx), by = Y(c, 1.6, 2.42), rem = W.tissue[d.id];
+      if (d.model !== 'WS201' || !shown(d)) return;
+      var a = anchor(d), bx = X(c, a.x), by = Y(c, a.y, a.z), rem = W.tissue[d.id];
       var bw = Math.max(16, 0.34 * S), bh = Math.max(9, 0.17 * S);
-      if (RD.clean) { hit(bx, by, Math.max(bw, bh) * 0.65, d); return; } // real world: the WS201 is hidden inside the dispenser
       g.fillStyle = 'rgba(16,22,30,0.88)'; rr(g, bx - bw / 2, by - bh / 2, bw, bh, 3); g.fill();
       var col = rem == null ? '#8a9bb0' : rem < C.thresholds.tissueLow ? '#dc3c3d' : rem < 45 ? '#fbb315' : '#0aac23';
       g.fillStyle = 'rgba(255,255,255,0.15)'; g.fillRect(bx - bw / 2 + 3, by + bh / 2 - 4, bw - 6, 2);
@@ -773,6 +783,12 @@
     setClean: function (v) { RD.clean = v; },
     drawPerson: drawPerson, // reused by the operations-room scene
     pickWashroom: function (x, y) { var h = (RD.wrHits || []).filter(function (r) { return x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1; })[0]; return h ? h.w : null; },
+    anchor: anchor,
+    // Screen point -> floor-plan metres on the plane at depth y of level lv (for dragging sensors).
+    unproject: function (sx, sy, lv, y) {
+      var c = (RD.cams || []).filter(function (k) { return k.lv === lv; })[0];
+      return c ? { x: (sx - c.OX) / c.S, z: (y * K - (sy - c.OY) / c.S) / ZF } : null;
+    },
     pick: function (x, y) { var best = null, bd = 1e9; RD.hits.forEach(function (h) { var d = Math.hypot(h.x - x, h.y - y); if (d < h.r && d < bd) { bd = d; best = h.d; } }); return best; }
   };
 })();
