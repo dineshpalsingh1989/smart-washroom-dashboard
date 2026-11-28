@@ -31,6 +31,23 @@ It comes in two forms:
 
 The manager (you) can also **close a job by hand** on the agents page, for example when a sensor is broken and can never confirm it.
 
+### How smart are the agents?
+
+Each **toilet agent**:
+- **learns the toilet's usual traffic** for every hour of the day, and updates it every day.
+- **cleans before the rush**: half an hour before a usually busy hour, if the air is already half-way to the limit, a roll is below 40% or the room is half-way to its usage limit, it asks for a clean *now*.
+- **predicts** odour passing the limit and rolls running out from their trend.
+- **spots smells that aren't dirt**: odour with almost nobody using the room is flagged as a possible drain or leak.
+- **checks its own sensors**: silent, low battery, weak signal, a people counter that counts nobody at a usually busy time, an odour sensor stuck on one value.
+- **explains itself**: every decision is written in its log, with a one-line summary of what it has learned.
+
+The **manager agent**:
+- **picks the best cleaner**: free, covers this toilet, works on this level, usually answers fast. The reason is written on the job, for example "covers M1, free, usually answers in ~3 min".
+- **learns each cleaner's** usual response and cleaning time.
+- **gives urgent jobs priority**: real problems (odour, empty roll) escalate after 10 min, warnings after 20.
+- **calls maintenance** when cleaning twice didn't fix the smell, or the room smells while unused.
+- **sends the supervisor** escalations, maintenance calls, sensor problems and a **daily report** 15 minutes after closing.
+
 The agents also watch the sensors themselves. They report a sensor that goes silent, has a low battery or a weak radio signal, and report again when it is fixed.
 
 ## The live box, screen by screen
@@ -60,6 +77,15 @@ The **Gateway connection** card shows exactly what to type into the Milesight ga
 Power on a sensor and it appears under **New devices**, with its model guessed from its data. Pick the toilet and the spot, click **Assign**, and that toilet's agent starts watching it. Add toilets and set their type and level; the Live floor redraws itself. Tick which cleaners cover which toilet. Press **📷** on a sensor to add a photo of where it is installed (a phone opens its camera). The photo shows on the agents page and in the sensor's panel on the Live floor.
 
 ![Setup](docs/setup-page.png)
+
+### Telegram
+
+On the setup page:
+- paste the bot token from @BotFather;
+- press **Find chat IDs** to pick each cleaner's and the supervisor's chat;
+- press **Test** to check it works.
+
+**Messages sent** lists every message the box tried to send and what happened to it: sent, failed with Telegram's reason, or not sent with the reason.
 
 ### Cleaner's phone
 

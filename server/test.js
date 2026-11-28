@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { WashroomAgent, Manager, minutesTo } from './agents.js';
 import { start, parseUplink, guessModel } from './index.js';
 import { mqttClient, uplink } from './demo.js';
+import { createServer } from 'node:http';
 
 const MIN = 60e3;
 const site = {
@@ -117,6 +118,76 @@ assert.match(mgr.reports[0].text, /fixed: VS350 Entrance/);
   assert.equal(j3.cleaner, 'Bala'); assert.equal(j3.stuck, undefined);
 }
 
+// ---------- smart agents and manager ----------
+{
+  const sent = [];
+  const s3 = { ...structuredClone(site), thresholds: { ...site.thresholds, usageClean: 1e6 }, hours: { open: 10, close: 22 }, smart: { busyPerHour: 30 }, telegram: { supervisor: '999' },
+    cleaners: [{ name: 'Ali', telegram: '111' }, { name: 'Bala', telegram: '' }, { name: 'Chen', telegram: '333' }],
+    washrooms: [{ id: 'A', name: 'L1 A', gender: 'M', level: 1, cleaners: ['Ali', 'Bala'] }, { id: 'B', name: 'L2 B', gender: 'F', level: 2, cleaners: ['Chen'] }] };
+  const m3 = new Manager(s3, new DatabaseSync(':memory:'), async (chat, text) => { sent.push([chat, text]); return { ok: true }; });
+  const A = m3.agents.A = new WashroomAgent(s3.washrooms[0], s3, m3), B = m3.agents.B = new WashroomAgent(s3.washrooms[1], s3, m3);
+  const G = { model: 'GS301', position: 'Pillar' }, W1 = { model: 'WS201', position: 'Cubicle 1' };
+  const at = (d, h, m = 0) => Date.UTC(2026, 10, d, h - 8, m); // local time (UTC+8)
+  const flush = () => new Promise(r => setTimeout(r, 0));
+
+  // learns the usual traffic: 40 visitors every day between 12:00 and 13:00
+  let tot = 0;
+  for (let d = 20; d <= 26; d++) {
+    A.uplink('V', VS, { total_in: tot, total_out: tot }, {}, at(d, 11, 59));
+    for (let k = 1; k <= 4; k++) { tot += 10; A.uplink('V', VS, { total_in: tot, total_out: tot }, {}, at(d, 12, k * 12)); }
+    A.uplink('V', VS, { total_in: tot, total_out: tot }, {}, at(d, 13, 5));
+  }
+  assert.equal(Math.round(A.learn.hourly[12]), 40, 'learned the lunch rush');
+  assert.match(A.insight(at(26, 13, 10)), /Busiest around 12:00 \(~40\/h\)/);
+
+  // half an hour before the rush, with the air already half-way to the limit: clean now
+  A.uplink('G', G, { nh3: 3.4, h2s: 0.01, temperature: 25, humidity: 60 }, {}, at(27, 11, 20));
+  A.tick(at(27, 11, 20)); assert.equal(m3.activeTask('A'), undefined, 'too early to prepare');
+  A.tick(at(27, 11, 35));
+  const prep = m3.activeTask('A');
+  assert.equal(prep.reasons[0].type, 'PREP'); assert.match(prep.reasons[0].detail, /busy hour at 12:00.*NH₃ already 3.4/);
+
+  // dispatch: covers this washroom, free, same level -> Ali; the reason is recorded
+  assert.equal(prep.cleaner, 'Ali'); assert.match(prep.history[0].note, /covers A, free/);
+  await flush();
+  assert.deepEqual(sent.at(-1)[0], '111'); assert.match(sent.at(-1)[1], /🟡 Please clean L1 A/);
+  // Ali is busy now: the next job in A goes to Bala (also covers A), not to Chen from the other level
+  assert.equal(m3.pick(s3.washrooms[0]), 'Bala');
+  // Bala has no Telegram chat: the message is logged as not sent
+  await m3.send('Bala', '', 'hello');
+  assert.equal(m3.messages[0].status, 'not sent: no Telegram chat ID');
+  m3.action(prep.id, 'close', null, at(27, 11, 40));
+
+  // the counter counts nobody during the usual rush -> sensor problem, supervisor told
+  A.uplink('V', VS, { total_in: tot, total_out: tot }, {}, at(27, 11, 59));
+  for (let k = 1; k <= 5; k++) A.uplink('V', VS, { total_in: tot, total_out: tot }, {}, at(27, 12, k * 10));
+  A.tick(at(27, 12, 51));
+  assert.ok(Object.keys(A.health).some(k => k.endsWith(':NOCOUNT')), 'notices a blocked counter');
+  await flush();
+  assert.ok(sent.some(x => x[0] === '999' && /counted nobody/.test(x[1])), 'supervisor hears about it');
+
+  // odour with nobody using the room: flagged as a possible drain or leak; one failed clean -> maintenance
+  A.uplink('G', G, { nh3: 6.5, h2s: 0.01, temperature: 25, humidity: 60 }, {}, at(27, 13, 0));
+  const leak = m3.activeTask('A');
+  assert.match(leak.reasons[0].detail, /may be a drain or leak/); assert.equal(leak.reasons[0].maint, true);
+  m3.action(leak.id, 'done', 'Ali', at(27, 13, 10));
+  A.uplink('G', G, { nh3: 6.2, h2s: 0.01, temperature: 25, humidity: 60 }, {}, at(27, 13, 15));
+  assert.equal(leak.status, 'assigned'); assert.equal(leak.maint, true);
+  await flush();
+  assert.ok(sent.some(x => x[0] === '999' && /call maintenance/.test(x[1])), 'maintenance is called');
+
+  // a sensor stuck on one value for 24 readings
+  for (let k = 0; k < 24; k++) B.uplink('G2', G, { nh3: 1.11, h2s: 0.01, temperature: 25, humidity: 60 }, {}, at(27, 14, k));
+  B.tick(at(27, 14, 30));
+  assert.ok(Object.keys(B.health).some(k => k.endsWith(':STUCK')), 'notices a stuck sensor');
+
+  // the daily report goes out once, 15 minutes after closing
+  m3.tick(at(27, 22, 10)); assert.equal(m3.reports.filter(r => r.kind === 'summary').length, 0);
+  m3.tick(at(27, 22, 16)); m3.tick(at(27, 22, 30));
+  assert.equal(m3.reports.filter(r => r.kind === 'summary').length, 1);
+  assert.match(m3.reports.find(r => r.kind === 'summary').text, /Daily report 2026-11-27[\s\S]*Still open: L1 A/);
+}
+
 // uplink parsing for the three common formats + model guess
 const b64 = Buffer.from([0x01, 0x75, 0x64, 0x03, 0x82, 0x3e, 0x00, 0x04, 0xd6, 0x45]).toString('base64');
 assert.equal(parseUplink({ devEUI: '24e1246b10000001', data: b64, fPort: 85 }).eui, '24E1246B10000001');
@@ -170,6 +241,43 @@ assert.equal((await api('/api/sensor', { eui: '24E1245A30000009', spot: { dx: 2.
 assert.deepEqual((await api('/api/state')).site.sensors['24E1245A30000009'].spot, { dx: 2.5, y: 0.46, z: 3 }, 'position kept inside the room');
 assert.equal((await api('/api/sensor', { eui: '24E1245A30000009', spot: null })).ok, true);
 assert.equal((await api('/api/state')).site.sensors['24E1245A30000009'].spot, undefined, 'double-click puts it back');
+
+// Telegram settings against a stand-in Telegram server
+{
+  const calls = [];
+  const fake = createServer((req, res) => {
+    let body = ''; req.on('data', c => body += c); req.on('end', () => {
+      const [, tok, method] = req.url.match(/^\/bot([^/]+)\/(\w+)/) || [];
+      calls.push([method, body]);
+      const out = tok !== '123456:abcdefghijklmnopqrstuvwxyz' ? { ok: false, description: 'Unauthorized' }
+        : method === 'getMe' ? { ok: true, result: { username: 'washroom_bot' } }
+        : method === 'getUpdates' ? { ok: true, result: [{ message: { chat: { id: 4242, first_name: 'Kumar' } } }] }
+        : JSON.parse(body).chat_id === '0' ? { ok: false, description: 'Bad Request: chat not found' } : { ok: true };
+      res.end(JSON.stringify(out));
+    });
+  });
+  await new Promise(r => fake.listen(0, r));
+  const dir2 = mkdtempSync(join(tmpdir(), 'wr-'));
+  const tb = await start({ mqttPort: 0, httpPort: 0, dataDir: dir2, env: { TELEGRAM_API: `http://127.0.0.1:${fake.address().port}` } });
+  const tapi = async (p, body) => (await fetch(`http://127.0.0.1:${tb.httpPort}${p}`, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {})).json();
+  assert.match((await tapi('/api/telegram', { token: 'nonsense' })).error, /does not look like/);
+  assert.match((await tapi('/api/telegram', { token: '999999:abcdefghijklmnopqrstuvwxyz' })).error, /did not accept/);
+  assert.equal((await tapi('/api/telegram', { token: '123456:abcdefghijklmnopqrstuvwxyz', supervisor: '777' })).ok, true);
+  let ts = (await tapi('/api/state')).telegram;
+  assert.equal(ts.configured, true); assert.equal(ts.bot, 'washroom_bot'); assert.equal(ts.supervisor, '777');
+  assert.equal(JSON.stringify(await tapi('/api/state')).includes('abcdefghijklmnopqrstuvwxyz'), false, 'the token never leaves the box');
+  assert.deepEqual((await tapi('/api/telegram/chats')).chats, [{ id: '4242', name: 'Kumar' }]);
+  assert.equal((await tapi('/api/cleaner', { name: 'Kumar', telegram: '4242', setTelegram: true })).ok, true);
+  assert.equal((await tapi('/api/telegram/test', { to: 'Kumar' })).ok, true);
+  assert.equal(JSON.parse(calls.at(-1)[1]).chat_id, '4242');
+  assert.equal((await tapi('/api/cleaner', { name: 'Kumar', telegram: '0', setTelegram: true })).ok, true);
+  assert.match((await tapi('/api/telegram/test', { to: 'Kumar' })).error, /chat not found/);
+  ts = (await tapi('/api/state')).telegram;
+  assert.match(ts.messages[0].status, /failed: Bad Request: chat not found/); assert.equal(ts.messages[1].status, 'sent');
+  assert.equal((await tapi('/api/cleaner', { name: 'Kumar', telegram: '', setTelegram: true })).ok, true);
+  assert.equal((await tapi('/api/state')).site.cleaners.find(c => c.name === 'Kumar').telegram, '', 'a chat ID can be cleared on purpose');
+  await tb.close(); fake.close(); rmSync(dir2, { recursive: true, force: true });
+}
 
 // restart on the same data: the open job, the agent's numbers and the job numbering carry on
 const jobId = st.tasks[0].id;

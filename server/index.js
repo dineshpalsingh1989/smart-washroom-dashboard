@@ -19,6 +19,9 @@ const MODELS = ['VS350', 'GS301', 'WS201'];
 
 const DEFAULT_SITE = {
   tz: 8, ackMin: 10, cleanMin: 30,
+  hours: { open: 10, close: 22 },   // opening hours: rush cleaning only inside them, daily report 15 min after closing
+  smart: { busyPerHour: 30 },       // an hour with at least this many visitors (learned) counts as a rush
+  telegram: { token: '', supervisor: '', bot: '' }, // token can also come from TELEGRAM_BOT_TOKEN
   thresholds: { nh3: 5, h2s: 0.2, tissueLow: 25, tissueFull: 80, usageClean: 300, battery: 20, rssi: -115 },
   intervals: { VS350: 60, GS301: 300, WS201: 600 }, // must match the report interval set on each device, seconds
   cleaners: [{ name: 'Siti Aminah', telegram: '' }, { name: 'Kumar', telegram: '' }, { name: 'Mei Ling', telegram: '' }, { name: 'Rahman', telegram: '' }],
@@ -56,17 +59,20 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
   const sitePath = join(dataDir, 'site.json');
   const saved = existsSync(sitePath) ? JSON.parse(readFileSync(sitePath, 'utf8')) : {};
   const site = { ...structuredClone(DEFAULT_SITE), ...saved,
-    thresholds: { ...DEFAULT_SITE.thresholds, ...saved.thresholds }, intervals: { ...DEFAULT_SITE.intervals, ...saved.intervals } };
+    thresholds: { ...DEFAULT_SITE.thresholds, ...saved.thresholds }, intervals: { ...DEFAULT_SITE.intervals, ...saved.intervals },
+    hours: { ...DEFAULT_SITE.hours, ...saved.hours }, smart: { ...DEFAULT_SITE.smart, ...saved.smart }, telegram: { ...DEFAULT_SITE.telegram, ...saved.telegram } };
   const saveSite = () => writeFileSync(sitePath, JSON.stringify(site, null, 2));
   saveSite();
 
   const db = new DatabaseSync(join(dataDir, 'washroom.db'));
-  const notify = (cleaner, text) => {
-    if (!env.TELEGRAM_BOT_TOKEN || !cleaner.telegram) return;
-    fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ chat_id: cleaner.telegram, text }) }).catch(e => console.error('telegram:', e.message));
-  };
-  const mgr = new Manager(site, db, notify);
+  // Telegram: the token from the environment wins over the one saved on the setup page.
+  const TG = env.TELEGRAM_API || 'https://api.telegram.org'; // a proxy or a test server can stand in
+  const token = () => env.TELEGRAM_BOT_TOKEN || site.telegram.token;
+  const tg = (method, body) => fetch(`${TG}/bot${token()}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body || {}), signal: AbortSignal.timeout(10000) }).then(r => r.json());
+  const send = (chat, text) => !token() ? Promise.resolve({ ok: false, error: 'Telegram bot not set up' })
+    : tg('sendMessage', { chat_id: chat, text }).then(r => ({ ok: !!r.ok, error: r.description }), e => ({ ok: false, error: e.message }));
+  const mgr = new Manager(site, db, send);
   const kv = { get: k => JSON.parse(db.prepare('SELECT v FROM kv WHERE k=?').get(k)?.v || 'null'), set: (k, v) => db.prepare('INSERT OR REPLACE INTO kv VALUES (?,?)').run(k, JSON.stringify(v)) };
   const discovered = kv.get('discovered') || {}; // devEUI -> { first, last, count, hex, guess, rssi }
   const photoDir = join(dataDir, 'photos'); mkdirSync(photoDir, { recursive: true });
@@ -130,9 +136,11 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
     // The box's own addresses, for the gateway's "broker address" field.
     const ips = Object.values(networkInterfaces()).flat().filter(n => n && n.family === 'IPv4' && !n.internal).map(n => n.address);
     return { now: t, open: !env.ADMIN_PASSWORD,
+      telegram: { configured: !!token(), fromEnv: !!env.TELEGRAM_BOT_TOKEN, bot: site.telegram.bot, supervisor: site.telegram.supervisor, messages: mgr.messages.slice(0, 40) },
+      hours: site.hours, smart: site.smart,
       gateway: { ips, port: mqtt.address().port, login: !!env.MQTT_USER, user: env.MQTT_USER || '', last: gw.last, lastEui: gw.lastEui, count: gw.count, client: gw.client, topic: gw.topic },
-      site: { washrooms: site.washrooms, cleaners: site.cleaners.map(c => ({ name: c.name, telegram: !!c.telegram })), thresholds: site.thresholds, intervals: site.intervals, sensors: site.sensors },
-      agents: site.washrooms.map(w => mgr.agents[w.id].status()), manager: { summary: mgr.summary(t), reports: mgr.reports.slice(0, 80) },
+      site: { washrooms: site.washrooms, cleaners: site.cleaners.map(c => ({ name: c.name, telegram: c.telegram || '' })), thresholds: site.thresholds, intervals: site.intervals, sensors: site.sensors },
+      agents: site.washrooms.map(w => mgr.agents[w.id].status(t)), manager: { summary: mgr.summary(t), reports: mgr.reports.slice(0, 80) },
       tasks: mgr.tasks.slice(0, 60), discovered };
   };
 
@@ -200,15 +208,46 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
     'POST /api/cleaner': (b) => {
       const name = String(b.name || '').trim().slice(0, 40);
       if (!name) return fail('name required');
-      const c = site.cleaners.find(x => x.name.toLowerCase() === name.toLowerCase()), tg = String(b.telegram || '').replace(/[^0-9-]/g, '').slice(0, 20);
+      const c = site.cleaners.find(x => x.name.toLowerCase() === name.toLowerCase()), chat = String(b.telegram || '').replace(/[^0-9-]/g, '').slice(0, 20);
       if (b.remove) {
         if (!c) return fail('no such cleaner');
         site.cleaners = site.cleaners.filter(x => x !== c); site.washrooms.forEach(w => { w.cleaners = w.cleaners.filter(n => n !== c.name); });
         mgr.cleanerRemoved(c.name, now());
-      } else if (c) { if (tg) c.telegram = tg; } // a blank Telegram field keeps the existing link
-      else site.cleaners.push({ name, telegram: tg });
+      } else if (c) { if (chat || b.setTelegram) c.telegram = chat; } // a blank Telegram field keeps the link, unless it is cleared on purpose
+      else site.cleaners.push({ name, telegram: chat });
       saveSite();
       return { ok: true };
+    },
+    // Telegram settings: bot token (checked with Telegram) and the supervisor's chat.
+    'POST /api/telegram': async (b) => {
+      if (b.token !== undefined) {
+        const tok = String(b.token).trim();
+        if (tok && !/^\d+:[\w-]{20,}$/.test(tok)) return fail('that does not look like a bot token (it is like 123456:ABC-…)');
+        if (tok) {
+          const me = await fetch(`${TG}/bot${tok}/getMe`, { signal: AbortSignal.timeout(10000) }).then(r => r.json()).catch(e => ({ description: e.message }));
+          if (!me.ok) return fail('Telegram did not accept the token: ' + (me.description || 'no answer'));
+          site.telegram.bot = me.result.username;
+        } else site.telegram.bot = '';
+        site.telegram.token = tok;
+      }
+      if (b.supervisor !== undefined) site.telegram.supervisor = String(b.supervisor).replace(/[^0-9-]/g, '').slice(0, 20);
+      saveSite();
+      return { ok: true };
+    },
+    // People who messaged the bot recently, so their chat ID can be picked instead of typed.
+    'GET /api/telegram/chats': async () => {
+      if (!token()) return fail('set the bot token first');
+      const r = await tg('getUpdates', { limit: 100 }).catch(e => ({ description: e.message }));
+      if (!r.ok) return fail('Telegram: ' + (r.description || 'no answer'));
+      const chats = {};
+      for (const u of r.result) { const c = (u.message || u.my_chat_member || u.edited_message || {}).chat; if (c) chats[c.id] = [c.first_name, c.last_name, c.title, c.username && '@' + c.username].filter(Boolean).join(' '); }
+      return { chats: Object.entries(chats).map(([id, name]) => ({ id, name })) };
+    },
+    'POST /api/telegram/test': async (b) => {
+      const c = b.to === 'Supervisor' ? { name: 'Supervisor', telegram: site.telegram.supervisor } : site.cleaners.find(x => x.name === b.to);
+      if (!c) return fail('unknown person');
+      const m = await mgr.send(c.name, c.telegram, `👋 Test from the washroom box: ${c.name}, you will get ${c.name === 'Supervisor' ? 'escalations, maintenance calls and the daily report' : 'your cleaning jobs'} here.`, now());
+      return m.status === 'sent' ? { ok: true } : fail(m.status);
     },
     'POST /api/task': (b) => mgr.action(b.id, b.act, b.by && site.cleaners.some(c => c.name === b.by) ? b.by : null, now())
   };
@@ -247,12 +286,12 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
       if (req.method === 'POST' && !/^application\/json\b/.test(req.headers['content-type'] || '')) return send(415, JSON.stringify(fail('send JSON')));
       let body = '';
       req.on('data', c => { body += c; if (body.length > 1e5) req.destroy(); });
-      req.on('end', () => {
+      req.on('end', async () => {
         let b;
         try { b = body ? JSON.parse(body) : {}; } catch { return send(400, JSON.stringify(fail('bad JSON'))); }
         if (!b || typeof b !== 'object' || Array.isArray(b)) return send(400, JSON.stringify(fail('bad request')));
         try {
-          const out = route(b, url.searchParams);
+          const out = await route(b, url.searchParams);
           send(out.error ? 400 : 200, JSON.stringify(out));
         } catch (e) { console.error('api:', e); send(500, JSON.stringify(fail('server error'))); }
       });

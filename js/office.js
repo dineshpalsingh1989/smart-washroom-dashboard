@@ -305,7 +305,7 @@
       // more agents than desks: desks take turns (every 8 s)
       var a = A.list[(i + seated.length * page) % A.list.length];
       if (i >= A.list.length) return;
-      bubble(X(p.x), Y(p.y, 1.32), 'Agent ' + a.id + ' · ' + a.state.toUpperCase(), a.doing, STATE_COL[a.state] || '#93a4b8', 'url:/', 'Agent ' + a.id + ' · open the agents page');
+      bubble(X(p.x), Y(p.y, 1.32), 'Agent ' + a.id + ' · ' + a.state.toUpperCase(), a.state === 'ok' && a.insight ? a.insight : a.doing, STATE_COL[a.state] || '#93a4b8', 'url:/', 'Agent ' + a.id + ' · open the agents page');
     });
     // the walking supervisor is the manager; his reports to you are pinned on the board at the front
     var sup = O.people.filter(function (p) { return p.role === 'sup'; })[0], g = O.g, fs = Math.max(10, Math.min(14, O.S * 0.2));

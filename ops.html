@@ -48,6 +48,12 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: va
 .gwgrid { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 6px 0; }
 .gwgrid dt { color: var(--muted); } .gwgrid dd { margin: 0; font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
 .steps { margin: 6px 0 0; padding-left: 20px; color: var(--muted); } .steps b { color: var(--text); }
+.insight { color: #c9a7ff; font-size: 12px; margin: -2px 0 8px; }
+.spark { display: flex; align-items: flex-end; gap: 1px; height: 26px; margin: 0 0 8px; }
+.spark i { flex: 1; background: #3b4f6b; border-radius: 1px; min-height: 1px; }
+.spark i.now { background: #c9a7ff; }
+.msg td { font-size: 12px; } .m-sent { color: var(--good); } .m-fail { color: var(--bad); } .m-skip { color: var(--dim); }
+.k-summary { color: #c9a7ff; white-space: pre-line; }
 .warnbar { background: #3a2a0c; border: 1px solid #8a6a1f; color: #ffd27a; border-radius: 8px; padding: 8px 12px; }
 .agent { border-left: 4px solid var(--good); }
 .agent.cleaning { border-left-color: var(--warn); } .agent.verifying { border-left-color: var(--accent); } .agent.attention { border-left-color: var(--bad); }
@@ -104,7 +110,7 @@ body.cleaner .task button { padding: 12px 18px; font-size: 15px; }
 <script>
 'use strict';
 var me = new URLSearchParams(location.search).get('cleaner');
-var S = null, setupSig = '', err = {};
+var S = null, setupSig = '', err = {}, tgChats = null;
 var LABEL = { ODOUR: 'Bad odour', ODOUR_RISING: 'Odour rising', TISSUE: 'Tissue low', TISSUE_SOON: 'Tissue running out', USAGE: 'Heavy use' };
 var POS = { VS350: 'Entrance ceiling', GS301: 'Pillar' };
 // Default spot for a new sensor: tissue sensors take the next free cubicle number in that washroom.
@@ -174,7 +180,7 @@ function render() {
     '<div class="row2"><section class="panel"><h2>Manager agent</h2><div class="kpis">' +
     k.map(function (x) { return '<div class="kpi"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div></div>'; }).join('') + '</div>' +
     '<h2 style="margin-top:12px">Cleaners</h2><div class="chips">' + m.byCleaner.map(function (c) {
-      return '<a class="chip" href="?cleaner=' + encodeURIComponent(c.name) + '" title="Open this cleaner\'s phone view">' + esc(c.name) + ' · ' + c.active + ' active · ' + c.done + ' done</a>';
+      return '<a class="chip" href="?cleaner=' + encodeURIComponent(c.name) + '" title="Open this cleaner\'s phone view">' + esc(c.name) + ' · ' + c.active + ' active · ' + c.done + ' done' + (c.resp != null ? ' · answers ~' + c.resp + ' min' : '') + (c.clean != null ? ' · cleans ~' + c.clean + ' min' : '') + '</a>';
     }).join('') + '</div></section>' +
     '<section class="panel"><h2>Reports to manager</h2><ul class="feed">' + (S.manager.reports.length ? S.manager.reports.map(function (r) {
       return '<li><span class="tm">' + hm(r.t) + '</span><span class="tag">' + esc(r.wr) + '</span><span class="k-' + esc(r.kind) + '">' + esc(r.text) + '</span></li>';
@@ -184,6 +190,7 @@ function render() {
     return '<div class="panel agent ' + a.state + '"><div class="hd"><b>' + esc(a.name) + '</b><span class="g ' + esc(a.gender) + '">' + esc(a.id) + '</span>' +
       '<span class="state ' + a.state + '">' + a.state + '</span></div>' +
       '<div class="doing">' + esc(a.doing) + '</div>' +
+      '<div class="insight">🧠 ' + esc(a.insight) + '</div>' + spark(a.learned) +
       '<div class="nums"><div><span>Visitors</span><b>' + a.visitorsToday + '</b></div><div><span>Inside</span><b>' + a.insideNow + '</b></div>' +
       '<div><span>Since clean</span><b>' + a.sinceClean + '</b></div><div><span>NH₃ ppm</span><b>' + (a.air ? a.air.nh3 : '–') + '</b></div></div>' +
       (a.sensors.length ? '<table><tr><th>Sensor</th><th>Reading</th><th>Seen</th><th></th></tr>' + a.sensors.map(function (s) {
@@ -201,9 +208,9 @@ function render() {
   var open = S.tasks.filter(function (t) { return t.status !== 'verified'; }), closed = S.tasks.filter(function (t) { return t.status === 'verified'; }).slice(0, 8);
   html += '<section class="panel"><h2>Cleaning tasks</h2><div class="err">' + esc(err.task) + '</div>' + (open.length ? open.map(function (t) { return taskHtml(t); }).join('') : '<p class="hint">No open tasks.</p>') +
     (closed.length ? '<details id="verified"><summary>Recently verified (' + closed.length + ')</summary>' + closed.map(function (t) { return taskHtml(t); }).join('') + '</details>' : '') + '</section>';
-  html += gatewayHtml() + '<section class="panel" id="setup"></section>';
+  html += gatewayHtml() + messagesHtml() + '<section class="panel" id="setup"></section>';
 
-  var old = $('setup'), sig = JSON.stringify([Object.keys(S.discovered), S.site, err]);
+  var old = $('setup'), sig = JSON.stringify([Object.keys(S.discovered), S.site, err, tgChats, S.telegram.configured, S.telegram.bot, S.telegram.supervisor]);
   var opened = !!($('verified') && $('verified').open), gwOpen = !!($('gwsteps') && $('gwsteps').open), scrolls = [].map.call(document.querySelectorAll('.feed, .think'), function (el) { return el.scrollTop; });
   $('app').innerHTML = html;
   if ($('verified')) $('verified').open = opened;
@@ -212,6 +219,45 @@ function render() {
   // Keep the setup forms as they are (typed text, chosen options) unless the setup data changed.
   if (old && sig === setupSig) $('setup').replaceWith(old);
   else { setupSig = sig; $('setup').innerHTML = setupHtml(); }
+}
+
+// Learned visitors per hour of the day, as a tiny bar chart (the current hour highlighted).
+function spark(L) {
+  if (!L || L.filter(function (v) { return v != null; }).length < 3) return '';
+  var max = Math.max.apply(null, L.map(function (v) { return v || 0; })) || 1, h = new Date(S.now + 8 * 3600e3).getUTCHours();
+  return '<div class="spark" title="Usual visitors per hour of the day (learned)">' + L.map(function (v, i) {
+    return '<i class="' + (i === h ? 'now' : '') + '" style="height:' + Math.round(100 * (v || 0) / max) + '%" title="' + (i < 10 ? '0' : '') + i + ':00 · ~' + Math.round(v || 0) + ' visitors"></i>';
+  }).join('') + '</div>';
+}
+
+// Every Telegram message the box tried to send, and what happened to it.
+function messagesHtml() {
+  var T = S.telegram, list = T.messages;
+  return '<section class="panel"><h2>Messages sent (Telegram)</h2>' +
+    '<p class="hint">' + (T.configured ? 'Bot <b>@' + esc(T.bot || '?') + '</b> is set up' + (T.fromEnv ? ' (token from the box settings)' : '') + '.' : '<b class="k-escalation">The Telegram bot is not set up yet</b>: messages are logged here but not sent. Set it up below.') + '</p>' +
+    (list.length ? '<table class="msg"><tr><th>Time</th><th>To</th><th>Status</th><th>Message</th></tr>' + list.map(function (m) {
+      var cls = m.status === 'sent' ? 'm-sent' : /^failed/.test(m.status) ? 'm-fail' : 'm-skip';
+      return '<tr><td class="mono">' + hm(m.t) + '</td><td>' + esc(m.to) + '</td><td class="' + cls + '">' + esc(m.status) + '</td><td style="white-space:pre-line">' + esc(m.text) + '</td></tr>';
+    }).join('') + '</table>' : '<p class="hint">No messages yet.</p>') + '</section>';
+}
+
+function telegramHtml() {
+  var T = S.telegram, people = ['Supervisor'].concat(S.site.cleaners.map(function (c) { return c.name; }));
+  return '<div style="margin-top:14px"><h2>Telegram</h2>' +
+    '<p class="hint">Cleaners get their jobs on Telegram; the supervisor gets escalations, maintenance calls, sensor problems and the daily report.</p>' +
+    '<ol class="steps"><li>In Telegram, talk to <b>@BotFather</b>, send <b>/newbot</b> and copy the token it gives you.</li>' +
+    '<li>Paste it here and save. Each person then opens your bot and presses <b>Start</b>.</li>' +
+    '<li>Press <b>Find chat IDs</b> and pick who is who. Use <b>Test</b> to check.</li></ol>' +
+    '<form class="line" id="tgtoken"><input name="token" type="password" placeholder="' + (T.configured ? 'Bot token saved' + (T.bot ? ' (@' + esc(T.bot) + ')' : '') + ': paste a new one to change' : 'Bot token from @BotFather') + '" size="34" aria-label="Bot token"' + (T.fromEnv ? ' disabled' : '') + '>' +
+    '<button' + (T.fromEnv ? ' disabled title="Set by TELEGRAM_BOT_TOKEN on the box"' : '') + '>Save token</button>' + (T.configured && !T.fromEnv ? '<button type="button" class="ghost" data-tgclear="1">Remove</button>' : '') + '</form>' +
+    '<form class="line" id="tgsup"><label>Supervisor chat ID <input name="supervisor" value="' + esc(T.supervisor) + '" size="14" aria-label="Supervisor chat ID"></label><button>Save</button>' +
+    '<button type="button" class="ghost" data-tgtest="Supervisor">Test</button></form>' +
+    '<div class="line" style="margin-top:6px"><button type="button" data-tgfind="1">Find chat IDs</button><span class="hint">people who pressed Start on your bot recently</span></div>' +
+    (tgChats ? (tgChats.length ? '<table>' + tgChats.map(function (c) {
+      return '<tr><td>' + esc(c.name) + '</td><td class="mono">' + esc(c.id) + '</td><td><form class="line" data-tguse="' + esc(c.id) + '"><select name="who" aria-label="Use this chat for">' +
+        people.map(function (p) { return '<option>' + esc(p) + '</option>'; }).join('') + '</select><button>Use</button></form></td></tr>';
+    }).join('') + '</table>' : '<p class="hint">Nobody has messaged the bot yet. Ask them to open it and press Start, then try again.</p>') : '') +
+    '<div class="err">' + esc(err.tg) + '</div></div>';
 }
 
 function gatewayHtml() {
@@ -263,10 +309,11 @@ function setupHtml() {
     '<select name="gender"><option value="M">Male</option><option value="F">Female</option><option value="U">Unisex / OKU</option></select><input name="level" type="number" min="-5" step="1" value="1" style="width:60px" aria-label="Level"><button>Add washroom</button></form>' +
     '<div class="err">' + esc(err.wr) + '</div></div>';
   h += '<div><h2>Cleaners</h2><table><tr><th>Name</th><th>Telegram</th><th></th></tr>' + cl.map(function (c) {
-    return '<tr><td><a href="?cleaner=' + encodeURIComponent(c.name) + '" style="color:var(--accent)">' + esc(c.name) + '</a></td><td>' + (c.telegram ? '✓ linked' : '<span class="hint">not linked</span>') +
+    return '<tr><td><a href="?cleaner=' + encodeURIComponent(c.name) + '" style="color:var(--accent)">' + esc(c.name) + '</a></td><td>' + '<form class="line" data-tgcl="' + esc(c.name) + '"><input name="telegram" value="' + esc(c.telegram) + '" placeholder="chat ID" size="11" aria-label="Telegram chat ID of ' + esc(c.name) + '"><button>Save</button>' +
+      (c.telegram ? '<button type="button" class="ghost" data-tgtest="' + esc(c.name) + '">Test</button>' : '') + '</form>' +
       '</td><td><button class="ghost" data-delcl="' + esc(c.name) + '" title="Remove cleaner" aria-label="Remove cleaner ' + esc(c.name) + '">✕</button></td></tr>';
   }).join('') + '</table><form class="line" id="addcl"><input name="name" placeholder="Name" size="12"><input name="telegram" placeholder="Telegram chat ID (optional)" size="18" aria-label="Telegram chat ID"><button>Add / update</button></form>' +
-    '<div class="err">' + esc(err.cl) + '</div><p class="hint">Each cleaner opens their own link on their phone to accept and finish jobs. With a Telegram chat ID (and the bot token on the box) they also get a message.</p></div></div>';
+    '<div class="err">' + esc(err.cl) + '</div><p class="hint">Each cleaner opens their own link on their phone to accept and finish jobs. With a Telegram chat ID they also get a message.</p>' + telegramHtml() + '</div></div>';
   return h;
 }
 
@@ -274,6 +321,9 @@ document.addEventListener('click', function (e) {
   var b = e.target.closest('button'); if (!b) return;
   if (b.dataset.task && b.dataset.act === 'close' && !confirm('Close job ' + b.dataset.task + ' without the sensors confirming it is clean?')) return;
   if (b.dataset.task) post('/api/task', { id: b.dataset.task, act: b.dataset.act, by: b.dataset.by }, 'task');
+  else if (b.dataset.tgtest) post('/api/telegram/test', { to: b.dataset.tgtest }, 'tg');
+  else if (b.dataset.tgclear && confirm('Remove the Telegram bot token? Messages will stop.')) post('/api/telegram', { token: '' }, 'tg');
+  else if (b.dataset.tgfind) api('/api/telegram/chats').then(function (r) { err.tg = r.error || ''; tgChats = r.chats || null; setupSig = ''; render(); });
   else if (b.dataset.photo) { photoFor = b.dataset.photo; $('photoIn').value = ''; $('photoIn').click(); }
   else if (b.dataset.unassign && confirm('Remove sensor ' + b.dataset.unassign + ' from its agent?')) post('/api/unassign', { eui: b.dataset.unassign }, 'assign');
   else if (b.dataset.delwr && confirm('Delete washroom ' + b.dataset.delwr + '?')) post('/api/washroom/delete', { id: b.dataset.delwr }, 'wr');
@@ -304,6 +354,13 @@ document.addEventListener('submit', function (e) {
   if (f.dataset.assign != null) { if (f.dataset.assign) v.eui = f.dataset.assign; post('/api/assign', v, 'assign'); }
   else if (f.id === 'addwr') post('/api/washroom', Object.assign(v, { cleaners: [], add: true }), 'wr');
   else if (f.id === 'addcl') post('/api/cleaner', v, 'cl');
+  else if (f.id === 'tgtoken') post('/api/telegram', { token: v.token }, 'tg');
+  else if (f.id === 'tgsup') post('/api/telegram', { supervisor: v.supervisor }, 'tg');
+  else if (f.dataset.tgcl) post('/api/cleaner', { name: f.dataset.tgcl, telegram: v.telegram, setTelegram: true }, 'cl');
+  else if (f.dataset.tguse) {
+    if (v.who === 'Supervisor') post('/api/telegram', { supervisor: f.dataset.tguse }, 'tg');
+    else post('/api/cleaner', { name: v.who, telegram: f.dataset.tguse, setTelegram: true }, 'cl');
+  }
 });
 
 function refresh(force) {
