@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" width="1200" height="600" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <title>Inside the box</title>
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="#33415c"/></marker>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#1b2333" flood-opacity=".18"/></filter>
+  </defs>
+  <rect width="1200" height="600" rx="28" fill="#fff8ec"/>
+  <text x="600" y="48" text-anchor="middle" font-size="30" font-weight="800" fill="#1b2333">Inside the box</text>
+  <text x="600" y="75" text-anchor="middle" font-size="16" fill="#5b6478">one program on one PC, Raspberry Pi or Docker: nothing else to install</text>
+
+  <!-- left: sensors + gateway -->
+  <g font-size="13" fill="#1b2333" text-anchor="middle">
+    <g filter="url(#sh)"><rect x="30" y="130" width="150" height="250" rx="18" fill="#e6f3ff" stroke="#1b2333" stroke-width="2.5"/></g>
+    <text x="105" y="158" font-size="15" font-weight="800">Sensors</text>
+    <rect x="52" y="174" width="106" height="52" rx="10" fill="#fff" stroke="#1b2333" stroke-width="2"/><text x="105" y="197" font-weight="800">VS350</text><text x="105" y="215" font-size="11.5">people in / out</text>
+    <rect x="52" y="236" width="106" height="52" rx="10" fill="#fff" stroke="#1b2333" stroke-width="2"/><text x="105" y="259" font-weight="800">GS301</text><text x="105" y="277" font-size="11.5">NH₃ · H₂S smell</text>
+    <rect x="52" y="298" width="106" height="52" rx="10" fill="#fff" stroke="#1b2333" stroke-width="2"/><text x="105" y="321" font-weight="800">WS201</text><text x="105" y="339" font-size="11.5">tissue level</text>
+    <text x="105" y="400" font-size="12" fill="#e8634a" font-weight="700">LoRaWAN radio ↓</text>
+    <g filter="url(#sh)"><rect x="40" y="415" width="130" height="80" rx="16" fill="#fff" stroke="#1b2333" stroke-width="2.5"/></g>
+    <path d="M70 415 v-16 M140 415 v-16" stroke="#1b2333" stroke-width="3" stroke-linecap="round"/>
+    <text x="105" y="452" font-weight="800">Milesight</text><text x="105" y="470" font-weight="800">gateway</text>
+  </g>
+  <path d="M174 455 C220 455 215 230 262 222" fill="none" stroke="#c9a7ff" stroke-width="5" stroke-dasharray="9 6" marker-end="url(#ar)"/>
+  <text x="222" y="350" text-anchor="middle" font-size="13" font-weight="800" fill="#6d4bb3" transform="rotate(-72 222 350)">MQTT · port 1883</text>
+
+  <!-- the box -->
+  <g filter="url(#sh)"><rect x="262" y="105" width="640" height="470" rx="26" fill="#1d2733" stroke="#1b2333" stroke-width="3"/></g>
+  <text x="290" y="136" font-size="17" font-weight="800" fill="#fff">the box</text>
+  <text x="372" y="136" font-size="13" fill="#93a4b8">server/ · Node.js</text>
+  <g font-size="13" fill="#1b2333">
+    <!-- broker -->
+    <rect x="282" y="160" width="170" height="120" rx="14" fill="#efe8ff" stroke="#c9a7ff" stroke-width="2"/>
+    <text x="298" y="185" font-weight="800" font-size="14">📨 MQTT broker</text>
+    <text x="298" y="207">receives the gateway</text><text x="298" y="225">checks its login</text><text x="298" y="243">finds new sensors</text><text x="298" y="261">(plug and play)</text>
+    <path d="M454 220 H488" stroke="#c9d6e3" stroke-width="3" marker-end="url(#ar)"/>
+    <!-- decoder -->
+    <rect x="492" y="160" width="150" height="120" rx="14" fill="#e6f3ff" stroke="#35c6f4" stroke-width="2"/>
+    <text x="508" y="185" font-weight="800" font-size="14">🔤 Decoder</text>
+    <text x="508" y="207">bytes → values</text><text x="508" y="225" font-size="12">"04 7D 1E 02" →</text><text x="508" y="243" font-size="12">NH₃ 5.42 ppm</text><text x="508" y="261" font-size="11.5" fill="#5b6478">official Milesight format</text>
+    <path d="M644 220 H678" stroke="#c9d6e3" stroke-width="3" marker-end="url(#ar)"/>
+    <!-- agents -->
+    <rect x="682" y="160" width="200" height="120" rx="14" fill="#ffd76a" stroke="#1b2333" stroke-width="2"/>
+    <text x="698" y="185" font-weight="800" font-size="14">🤖 Toilet agents</text>
+    <text x="698" y="207">one per toilet</text><text x="698" y="225">learn · predict · decide</text><text x="698" y="243">check the cleaning</text><text x="698" y="261">watch sensor health</text>
+    <path d="M782 282 V318" stroke="#c9d6e3" stroke-width="3" marker-end="url(#ar)"/>
+    <text x="792" y="304" font-size="11.5" fill="#c9d6e3">"need a cleaner"</text>
+    <!-- manager -->
+    <rect x="642" y="322" width="240" height="120" rx="14" fill="#c9a7ff" stroke="#1b2333" stroke-width="2"/>
+    <text x="658" y="347" font-weight="800" font-size="14">🧑‍💼 Manager agent</text>
+    <text x="658" y="369">picks the best cleaner</text><text x="658" y="387">escalates · calls maintenance</text><text x="658" y="405">records everything</text><text x="658" y="423">daily report</text>
+    <!-- storage -->
+    <rect x="282" y="322" width="170" height="120" rx="14" fill="#dff6e8" stroke="#18a058" stroke-width="2"/>
+    <text x="298" y="347" font-weight="800" font-size="14">💾 Storage</text>
+    <text x="298" y="369">washroom.db</text><text x="298" y="387">site.json · photos/</text><text x="298" y="405">keeps 90 days</text><text x="298" y="423">memory bar · move drive</text>
+    <path d="M638 382 H456" stroke="#c9d6e3" stroke-width="3" marker-end="url(#ar)"/>
+    <!-- web -->
+    <rect x="472" y="322" width="150" height="120" rx="14" fill="#fff" stroke="#93a4b8" stroke-width="2"/>
+    <text x="488" y="347" font-weight="800" font-size="14">🌐 Web server</text>
+    <text x="488" y="369">port 8080</text><text x="488" y="387">pages + API</text><text x="488" y="405">admin login</text><text x="488" y="423">→ pages on the right</text>
+    <!-- telegram -->
+    <rect x="282" y="460" width="600" height="96" rx="14" fill="#e6f3ff" stroke="#35c6f4" stroke-width="2"/>
+    <text x="298" y="486" font-weight="800" font-size="14">💬 Telegram</text>
+    <text x="298" y="508">cleaners: their jobs (🔴 urgent · 🟡 can wait · ✅ confirmed clean)</text>
+    <text x="298" y="528">supervisor: nobody responded · call maintenance · sensor problems · daily report</text>
+    <text x="298" y="548" font-size="12" fill="#5b6478">every message logged with its result on the setup page</text>
+  </g>
+  <path d="M762 444 V458" stroke="#c9d6e3" stroke-width="3" marker-end="url(#ar)"/>
+
+  <!-- right: people and screens -->
+  <g font-size="13" fill="#1b2333">
+    <g filter="url(#sh)"><rect x="945" y="105" width="225" height="92" rx="16" fill="#1d2733" stroke="#1b2333" stroke-width="2.5"/></g>
+    <text x="960" y="131" font-weight="800" fill="#fff" font-size="14">🖥 Data centre &amp; Live floor</text>
+    <text x="960" y="153" fill="#c9d6e3">index.html?live=1</text><text x="960" y="173" fill="#c9d6e3" font-size="12">wall screens, agents, people</text>
+    <g filter="url(#sh)"><rect x="945" y="215" width="225" height="92" rx="16" fill="#fff" stroke="#1b2333" stroke-width="2.5"/></g>
+    <text x="960" y="241" font-weight="800" font-size="14">🧑‍💼 Agents &amp; setup</text>
+    <text x="960" y="263">http://box:8080</text><text x="960" y="283" font-size="12">manager, jobs, gateway, storage</text>
+    <g filter="url(#sh)"><rect x="945" y="325" width="225" height="92" rx="16" fill="#dff6e8" stroke="#1b2333" stroke-width="2.5"/></g>
+    <text x="960" y="351" font-weight="800" font-size="14">📱 Cleaner's phone</text>
+    <text x="960" y="373">…/?cleaner=Kumar</text><text x="960" y="393" font-size="12">Accept · Start · Done</text>
+    <g filter="url(#sh)"><rect x="945" y="435" width="225" height="120" rx="16" fill="#fff0c2" stroke="#1b2333" stroke-width="2.5"/></g>
+    <text x="960" y="461" font-weight="800" font-size="14">📲 Telegram app</text>
+    <text x="960" y="483">cleaners and supervisor</text><text x="960" y="503" font-size="12">get messages even when</text><text x="960" y="521" font-size="12">no page is open</text>
+    <path d="M884 508 H940" stroke="#33415c" stroke-width="2.5" marker-end="url(#ar)"/>
+    <g stroke="#33415c" stroke-width="2.5" marker-end="url(#ar)"><path d="M904 151 H940"/><path d="M904 261 H940"/><path d="M904 371 H940"/></g>
+  </g>
+</svg>
