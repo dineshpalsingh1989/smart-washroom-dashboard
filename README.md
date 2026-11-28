@@ -1,8 +1,8 @@
-# Atria Smart Washroom — Live Dashboard (Milesight LoRaWAN demo)
+# Smart Washroom Dashboard (Milesight LoRaWAN demo)
 
-A live, animated digital-twin dashboard of the Milesight smart washroom deployment at **Atria Shopping Gallery, Petaling Jaya**: four washrooms (2 male, 2 female) monitored by **GS301** odour detectors, **WS201** tissue fill-level sensors and **VS350** people counters over LoRaWAN.
+A live, animated digital-twin dashboard of a Milesight smart washroom deployment in a shopping mall: four washrooms (2 male, 2 female) monitored by **GS301** odour detectors, **WS201** tissue fill-level sensors and **VS350** people counters over LoRaWAN.
 
-**▶ Live demo:** https://dineshpalsingh1989.github.io/atria-smart-washroom-dashboard/
+**▶ Live demo:** https://dineshpalsingh1989.github.io/smart-washroom-dashboard/
 
 > All people, readings and uplinks are **simulated**. The payload bytes follow the official [Milesight decoders](https://github.com/Milesight-IoT/SensorDecoders) exactly.
 

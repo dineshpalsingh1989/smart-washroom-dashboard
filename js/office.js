@@ -24,7 +24,7 @@
     { key: 'foot', title: 'FOOTFALL · VS350', x0: 0.5, x1: 3.75, z0: 0.64, z1: 1.44 },
     { key: 'live', title: 'LIVE FLOOR · L1 + L2', x0: 3.95, x1: 12.05, z0: 1.3, z1: 3.16 },
     { key: 'kpi', title: 'KEY INDICATORS', x0: 3.95, x1: 12.05, z0: 0.64, z1: 1.22 },
-    { key: 'net', title: 'LoRaWAN UPLINKS · GW-ATRIA-01', x0: 12.25, x1: 15.5, z0: 1.5, z1: 3.16 },
+    { key: 'net', title: 'LoRaWAN UPLINKS · GW-01', x0: 12.25, x1: 15.5, z0: 1.5, z1: 3.16 },
     { key: 'wo', title: 'ALERTS & WORK ORDERS', x0: 12.25, x1: 15.5, z0: 0.64, z1: 1.44 }
   ];
   var DESKS = [
@@ -186,7 +186,7 @@
     // signage strip + clock + alert beacon
     var T = Sim.tod(Sim.S.t);
     font(0.11 * S, 700); g.textBaseline = 'middle'; g.fillStyle = '#7f95ad';
-    g.fillText('ATRIA SHOPPING GALLERY  ·  FACILITY OPERATIONS CENTRE  ·  SMART WASHROOM MONITORING', X(0.5), Y(0.02, 3.34));
+    g.fillText('FACILITY OPERATIONS CENTRE  ·  SMART WASHROOM MONITORING', X(0.5), Y(0.02, 3.34));
     var ck = pad(T.h) + ':' + pad(T.m) + ':' + pad(T.s);
     font(0.14 * S, 700, true); g.textAlign = 'right'; g.fillStyle = '#ff5a4f'; g.fillText(ck + ' MYT', X(15.5), Y(0.02, 3.34)); g.textAlign = 'left';
     var alert = now < O.alertUntil, blink = alert && Math.floor(now / 250) % 2;

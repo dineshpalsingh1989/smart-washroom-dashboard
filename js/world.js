@@ -3,10 +3,10 @@
   'use strict';
 
   var CONFIG = {
-    site: 'Atria Shopping Gallery',
+    site: 'Smart Washroom Dashboard',
     city: 'Petaling Jaya, Selangor',
     tz: 8, // MYT = UTC+8
-    gateway: { id: 'GW-ATRIA-01', model: 'Milesight UG65', eui: '24E124FFFEF4A1C2', where: 'L1 janitor room' }, // model assumed: the deck only says "a LoRaWAN gateway"
+    gateway: { id: 'GW-01', model: 'Milesight UG65', eui: '24E124FFFEF4A1C2', where: 'L1 janitor room' }, // model assumed: the deck only says "a LoRaWAN gateway"
     region: 'AS923-1 (Malaysia)',
     freqs: [922.0, 922.2, 922.4, 922.6, 922.8, 923.0, 923.2, 923.4],
     mallOpen: 10, mallClose: 22,

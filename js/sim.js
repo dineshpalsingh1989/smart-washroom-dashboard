@@ -519,7 +519,7 @@
     var T = tod(S.t);
     for (var i = 0; i < S.washrooms.length; i++) {
       var w = S.washrooms[i];
-      if (R() < arrivalRate(w, T) / 60 * dt) spawnVisitor(w);
+      if (R() < arrivalRate(w, T) / 60 * dt && w.queueList.length < 6) spawnVisitor(w); // long queue: shoppers go elsewhere
       var e = w.env, tn = e.cleaning ? 300 : 1800, th = e.cleaning ? 200 : 900;
       e.nh3 = e.nh3b + (e.nh3 - e.nh3b) * Math.exp(-dt / tn);
       e.h2s = e.h2sb + (e.h2s - e.h2sb) * Math.exp(-dt / th);
