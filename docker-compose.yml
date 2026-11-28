@@ -1,12 +1,16 @@
-# Start the box:  docker compose up -d   → dashboard http://<box-ip>:8080, gateway MQTT to <box-ip>:1883
+# Start the box:  docker compose up -d   → dashboard http://<box-ip>:8080, gateway MQTT <box-ip>:1883
+# Uses the ready-made image from GitHub Packages. To build it yourself instead: docker compose build
 services:
   washroom:
+    image: ghcr.io/dineshpalsingh1989/smart-washroom-dashboard:latest
     build: .
+    pull_policy: missing
     restart: unless-stopped
     ports: ["1883:1883", "8080:8080"]
-    volumes: ["./data:/data"]          # site.json (washrooms, sensors, cleaners) + washroom.db (all readings and reports)
+    volumes: ["./data:/data"]          # site.json, washroom.db (readings, jobs, reports, messages) and photos/
     environment:
       MQTT_USER: ${MQTT_USER:-}        # set both to require a login from the gateway
       MQTT_PASS: ${MQTT_PASS:-}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}   # set to protect the web page (user: admin)
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}   # set to protect the web pages (user: admin)
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}   # or set the bot on the setup page
+      KEEP_DAYS: ${KEEP_DAYS:-90}

@@ -8,6 +8,8 @@ import { WashroomAgent, Manager, minutesTo } from './agents.js';
 import { start, parseUplink, guessModel } from './index.js';
 import { mqttClient, uplink } from './demo.js';
 import { createServer } from 'node:http';
+import { existsSync } from 'node:fs';
+import { usage, drives, moveData } from './storage.js';
 
 const MIN = 60e3;
 const site = {
@@ -277,6 +279,23 @@ assert.equal((await api('/api/state')).site.sensors['24E1245A30000009'].spot, un
   assert.equal((await tapi('/api/cleaner', { name: 'Kumar', telegram: '', setTelegram: true })).ok, true);
   assert.equal((await tapi('/api/state')).site.cleaners.find(c => c.name === 'Kumar').telegram, '', 'a chat ID can be cleared on purpose');
   await tb.close(); fake.close(); rmSync(dir2, { recursive: true, force: true });
+}
+
+// storage: the memory bar numbers, the drives found, moving the data to another drive
+{
+  const sx = (await api('/api/state')).storage;
+  assert.ok(sx.db > 0 && sx.total > 0 && sx.free > 0 && sx.dir, 'reports database size and disk space');
+  assert.ok(sx.drives.length >= 1, 'finds at least the main drive');
+  assert.ok(drives().every(d => d.total >= d.free), 'drive numbers make sense');
+  const target = mkdtempSync(join(tmpdir(), 'usb-'));
+  const src = new DatabaseSync(join(dir, 'washroom.db')), to = moveData(src, dir, target);
+  assert.ok(existsSync(join(to, 'washroom.db')) && existsSync(join(to, 'site.json')) && existsSync(join(to, 'photos')), 'everything copied');
+  const cp = new DatabaseSync(join(to, 'washroom.db'));
+  assert.ok(cp.prepare('SELECT COUNT(*) AS n FROM uplinks').get().n > 0, 'the copy holds the readings'); cp.close();
+  assert.throws(() => moveData(src, dir, target), /already has washroom data/); src.close();
+  assert.match((await api('/api/storage/move', { path: '/not/a/drive' })).error, /pick one of the drives/);
+  assert.ok(usage(to).db > 0);
+  rmSync(target, { recursive: true, force: true });
 }
 
 // restart on the same data: the open job, the agent's numbers and the job numbering carry on

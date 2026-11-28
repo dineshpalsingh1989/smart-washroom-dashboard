@@ -12,10 +12,12 @@ import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { Aedes } from 'aedes';
 import { WashroomAgent, Manager } from './agents.js';
+import { usage, drives, moveData, dataDirFor, rememberDataDir } from './storage.js';
 
 const MS = createRequire(import.meta.url)('../js/codec.js');
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const MODELS = ['VS350', 'GS301', 'WS201'];
+const VERSION = JSON.parse(readFileSync(join(ROOT, 'server', 'package.json'), 'utf8')).version;
 
 const DEFAULT_SITE = {
   tz: 8, ackMin: 10, cleanMin: 30,
@@ -54,7 +56,7 @@ export function guessModel(b) {
   return has(0x04, 0xcc) || has(0x05, 0xcc) ? 'VS350' : has(0x03, 0x82) || has(0x04, 0xd6) ? 'WS201' : has(0x04, 0x7d) || has(0x06, 0x7d) ? 'GS301' : null;
 }
 
-export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(ROOT, 'data'), env = process.env, now = Date.now } = {}) {
+export async function start({ mqttPort = 1883, httpPort = 8080, env = process.env, dataDir = dataDirFor(ROOT, env), now = Date.now } = {}) {
   mkdirSync(dataDir, { recursive: true });
   const sitePath = join(dataDir, 'site.json');
   const saved = existsSync(sitePath) ? JSON.parse(readFileSync(sitePath, 'utf8')) : {};
@@ -122,10 +124,24 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
   await new Promise(res => mqtt.listen(mqttPort, res));
 
   const keepDays = +env.KEEP_DAYS || 90;
-  let pruned = 0;
+  let pruned = 0, spaceChecked = 0, lowSpace = false;
   const timer = setInterval(() => {
     const t = now();
-    if (t - pruned > 86400e3) { pruned = t; mgr.prune(t, keepDays); }
+    if (t - pruned > 86400e3) { pruned = t; mgr.prune(t, keepDays); oldest = null; }
+    // Disk nearly full: keep less history and give the space back, and tell the supervisor once.
+    if (t - spaceChecked > 3600e3) {
+      spaceChecked = t;
+      const u = usage(dataDir);
+      const low = u.total && u.free < Math.max(0.05 * u.total, 300e6);
+      if (low) {
+        mgr.prune(t, Math.max(7, Math.floor(keepDays / 3))); db.exec('VACUUM');
+        if (!lowSpace) {
+          const msg = `Storage almost full (${Math.round(u.free / 1e6)} MB free on ${u.dir}). Older history was trimmed. Move the data to a bigger drive on the setup page.`;
+          mgr.report('ALL', 'health', '⚠ ' + msg, t); mgr.toSupervisor('💾 ' + msg, t);
+        }
+      }
+      lowSpace = low;
+    }
     mgr.tick(t);
     for (const a of Object.values(mgr.agents)) { a.tick(t); kv.set('agent:' + a.wr.id, a.snapshot()); }
   }, 15e3);
@@ -135,7 +151,10 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
     const t = now();
     // The box's own addresses, for the gateway's "broker address" field.
     const ips = Object.values(networkInterfaces()).flat().filter(n => n && n.family === 'IPv4' && !n.internal).map(n => n.address);
-    return { now: t, open: !env.ADMIN_PASSWORD,
+    if (!drivesCache || t - drivesCache.t > 60e3) drivesCache = { t, list: drives() };
+    oldest ??= db.prepare('SELECT MIN(t) AS t FROM uplinks').get()?.t || null;
+    return { now: t, open: !env.ADMIN_PASSWORD, version: VERSION,
+      storage: { ...usage(dataDir, oldest, t), drives: drivesCache.list, fixed: !!env.DATA_DIR, keepDays },
       telegram: { configured: !!token(), fromEnv: !!env.TELEGRAM_BOT_TOKEN, bot: site.telegram.bot, supervisor: site.telegram.supervisor, messages: mgr.messages.slice(0, 40) },
       hours: site.hours, smart: site.smart,
       gateway: { ips, port: mqtt.address().port, login: !!env.MQTT_USER, user: env.MQTT_USER || '', last: gw.last, lastEui: gw.lastEui, count: gw.count, client: gw.client, topic: gw.topic },
@@ -145,6 +164,7 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
   };
 
   const fail = (msg) => ({ error: msg });
+  let drivesCache = null, oldest = null;
   const routes = {
     'GET /api/state': () => state(),
     // Readings of assigned sensors after `since` (ms), oldest first. The animated floor replays these.
@@ -249,6 +269,18 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
       const m = await mgr.send(c.name, c.telegram, `👋 Test from the washroom box: ${c.name}, you will get ${c.name === 'Supervisor' ? 'escalations, maintenance calls and the daily report' : 'your cleaning jobs'} here.`, now());
       return m.status === 'sent' ? { ok: true } : fail(m.status);
     },
+    // Move all data to another drive of this device (only drives the box found itself).
+    'POST /api/storage/move': (b) => {
+      if (env.DATA_DIR) return fail('the data folder is set by DATA_DIR on this box: change it there');
+      const target = drives().find(d => d.path === b.path);
+      if (!target) return fail('pick one of the drives listed');
+      let to;
+      try { to = moveData(db, dataDir, target.path); } catch (e) { return fail(e.message); }
+      rememberDataDir(ROOT, to);
+      mgr.report('ALL', 'setup', `Data copied to ${to}. The box uses it after a restart.`, now());
+      if (env.SERVICE === '1') setTimeout(() => process.exit(0), 1500); // installed as a service: it restarts itself on the new place
+      return { ok: true, dir: to, restarting: env.SERVICE === '1' };
+    },
     'POST /api/task': (b) => mgr.action(b.id, b.act, b.by && site.cleaners.some(c => c.name === b.by) ? b.by : null, now())
   };
 
@@ -307,14 +339,14 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
   });
   await new Promise(res => web.listen(httpPort, res));
 
-  return { mgr, site, broker, mqttPort: mqtt.address().port, httpPort: web.address().port,
+  return { mgr, site, broker, dataDir, mqttPort: mqtt.address().port, httpPort: web.address().port,
     close: async () => { clearInterval(timer); for (const a of Object.values(mgr.agents)) kv.set('agent:' + a.wr.id, a.snapshot()); web.close(); mqtt.close(); await new Promise(r => broker.close(r)); db.close(); } };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const e = process.env;
-  const s = await start({ mqttPort: +e.MQTT_PORT || 1883, httpPort: +e.HTTP_PORT || 8080, dataDir: e.DATA_DIR || undefined });
-  console.log(`MQTT broker on :${s.mqttPort}  ·  dashboard on http://localhost:${s.httpPort}`);
+  const s = await start({ mqttPort: +e.MQTT_PORT || 1883, httpPort: +e.HTTP_PORT || 8080 });
+  console.log(`Smart Washroom box v${VERSION} · MQTT broker on :${s.mqttPort} · dashboard on http://localhost:${s.httpPort} · data in ${s.dataDir}`);
   if (!e.MQTT_USER) console.warn('WARNING: MQTT_USER/MQTT_PASS not set: anyone on this network can send sensor data to the box.');
   if (!e.ADMIN_PASSWORD) console.warn('WARNING: ADMIN_PASSWORD not set: anyone on this network can open the pages and change the setup.');
   // docker stop / Ctrl+C: save and close cleanly

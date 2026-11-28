@@ -116,6 +116,7 @@
       Object.keys(ordersById).forEach(function (id) { if (!keep[id]) delete ordersById[id]; });
       first = rows.length >= 2000; // still catching up on today's history (or on a box outage)
       setBadge('LIVE · ' + Object.keys(byEui).length + ' SENSORS', true);
+      memory(st.storage);
       if (window.Office && Office.setAgents) Office.setAgents(st.agents, st.manager.reports);
     }).catch(function () { setBadge('BOX OFFLINE', false); });
   }
@@ -160,6 +161,22 @@
     });
     // while moving, a click must not open the sensor panel
     cv.parentNode.addEventListener('click', function (e) { if (moving && e.target === cv) e.stopPropagation(); }, true);
+  }
+
+  // Memory bar in the header: how full the disk holding the washroom data is.
+  function memory(s) {
+    var b = document.querySelector('.badge-sim'), el = document.getElementById('memBar');
+    if (!b || !s || !s.total) return;
+    if (!el) {
+      el = document.createElement('a'); el.id = 'memBar'; el.href = '/#storage'; el.target = 'washroom-agents'; el.className = 'pill';
+      el.style.cssText = 'color:#e3ebf5;text-decoration:none;gap:6px';
+      el.innerHTML = '<span>💾</span><span style="width:60px;height:8px;border-radius:4px;background:#0d141c;border:1px solid #2a3a4b;overflow:hidden;display:inline-block"><i style="display:block;height:100%"></i></span><span class="t"></span>';
+      b.parentNode.insertBefore(el, b);
+    }
+    var pct = Math.round(100 * (s.total - s.free) / s.total), col = pct >= 95 ? '#dc3c3d' : pct >= 85 ? '#fbb315' : '#0aac23';
+    el.querySelector('i').style.cssText = 'display:block;height:100%;width:' + pct + '%;background:' + col;
+    el.querySelector('.t').textContent = pct + '%';
+    el.title = 'Storage: ' + pct + '% used, ' + (s.free / 1e9).toFixed(1) + ' GB free · data in ' + s.dir + (s.daysLeft != null ? ' · lasts ~' + s.daysLeft + ' days at this rate' : '');
   }
 
   function setBadge(text, ok) {

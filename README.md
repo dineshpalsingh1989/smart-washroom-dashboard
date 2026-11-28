@@ -5,12 +5,71 @@ A live, animated smart-washroom system for a shopping mall, built on Milesight s
 
 It comes in two forms:
 
-| | **Online demo** | **Live box** (new in v1.0) |
+| | **Online demo** | **Live box** |
 |---|---|---|
 | What | A simulated mall with 4 washrooms | Your real sensors, your real washrooms |
 | Data | Simulated people, readings and uplinks | Real uplinks from your Milesight gateway |
 | Who decides | Built-in alert rules | A **smart agent per toilet** and a **manager agent** |
-| Run | **▶ [Open the demo](https://dineshpalsingh1989.github.io/smart-washroom-dashboard/)** | `docker compose up -d` on any PC |
+| Run | **▶ [Open the demo](https://dineshpalsingh1989.github.io/smart-washroom-dashboard/)** | One command, below |
+
+## ⬇ Install the box (one command)
+
+Each installer:
+- installs Node.js if it is missing
+- downloads the box
+- creates logins
+- starts it automatically after a reboot
+- prints the address and passwords
+
+Run the same command again to **update**; your data and passwords are kept.
+
+| Device | Command |
+|---|---|
+| **Windows 10/11** (PowerShell) | `irm https://raw.githubusercontent.com/dineshpalsingh1989/smart-washroom-dashboard/main/install.ps1 \| iex` |
+| **Raspberry Pi / Linux / macOS** | `curl -fsSL https://raw.githubusercontent.com/dineshpalsingh1989/smart-washroom-dashboard/main/install.sh \| bash` |
+| **Docker** (any OS) | `docker run -d --name washroom --restart unless-stopped -p 8080:8080 -p 1883:1883 -v washroom-data:/data ghcr.io/dineshpalsingh1989/smart-washroom-dashboard:latest` |
+| **Manual download** | [smart-washroom-box.zip](https://github.com/dineshpalsingh1989/smart-washroom-dashboard/releases/latest/download/smart-washroom-box.zip): unzip, then run `node server/index.js` (Node.js 22.13+) |
+
+Then:
+1. Open the address it prints (user `admin` and the printed password).
+2. Point the Milesight gateway at the box using the **Gateway connection** card.
+3. Power on your sensors.
+
+The Docker image is in this repository's **[Packages](https://github.com/dineshpalsingh1989/smart-washroom-dashboard/pkgs/container/smart-washroom-dashboard)**, for PCs (amd64) and Raspberry Pi (arm64). Every version is listed under **[Releases](https://github.com/dineshpalsingh1989/smart-washroom-dashboard/releases)**.
+
+## What's new in v1.1
+
+- **Smarter agents.**
+  - **Learning:** each toilet agent learns its usual visitors per hour, cleans *before* a rush, and spots smells that are a drain or leak rather than dirt.
+  - **Self-checks:** it catches a blocked people counter or a stuck odour sensor.
+  - **Explaining:** it says what it learned in one line.
+- **Smarter manager.**
+  - **Dispatch:** it picks the best cleaner (free, covers the toilet, same level, answers fast) and says why, and it learns each cleaner's speed.
+  - **Priorities and escalation:** urgent jobs come first. It calls maintenance when cleaning doesn't help, and tells the supervisor when nobody responds.
+  - **Daily report:** sent to the supervisor after closing.
+- **Telegram set-up on the page.**
+  - Bot token, supervisor chat, and each cleaner's chat.
+  - **Find chat IDs** and **Test** buttons.
+  - A log of every message with its result: sent, failed and why, or not sent and why.
+- **Storage (memory) bar.**
+  - Shows how full the disk is, what the box uses, and how many days it lasts at the current rate.
+  - Lists the device's drives (for example a USB disk on a Raspberry Pi), with **Move data here**.
+  - Keeps less history when the disk is almost full.
+- **Gateway connection card.** The box's IP, port and login, the last message received, and a Milesight checklist.
+- **Sensor photos.** Add a photo of where each sensor is installed (a phone camera works).
+- **Live floor.**
+  - Only installed sensors are drawn.
+  - Tissue badges are always visible.
+  - **Drag sensors** to where they really are.
+- **Safer and sturdier** (20 fixes from a full code review):
+  - a bad request can no longer crash the box
+  - no script injection
+  - another website cannot change your setup
+  - jobs cannot get stuck
+  - open jobs survive restarts
+  - old history is cleaned up
+  - clean shutdown
+- **One-command installers, a download zip and a Docker package**, built automatically for every release.
 
 ## How it works
 
@@ -93,9 +152,11 @@ Each cleaner opens their own link: **Accept → Start cleaning → Done**. With 
 
 <img src="docs/cleaner-phone.png" alt="Cleaner phone view" width="320">
 
-## Install the live box
+## Install the live box: more options
 
-**With Docker** (recommended):
+The one-command installers above are the easy way. Other ways:
+
+**Docker Compose** (from this repository):
 
 ```
 docker compose up -d
@@ -103,7 +164,8 @@ docker compose up -d
 
 - Dashboard: `http://<box-ip>:8080` (setup and agents), Live floor and Data centre at `http://<box-ip>:8080/index.html?live=1`
 - Gateway: in the Milesight gateway, set the MQTT uplink to `<box-ip>:1883`. Milesight UG6x, ChirpStack v3/v4 and TTN v3 message formats are understood.
-- Data is kept in `./data`: `site.json` (toilets, sensors, cleaners, limits) and `washroom.db` (every reading, report and job).
+- Data is kept in `./data`: `site.json` (toilets, sensors, cleaners, limits), `washroom.db` (every reading, job, report and message) and `photos/`.
+- The installers keep data in `SmartWashroomData` (Windows) or `~/smart-washroom-data` (Linux), with the passwords in `box.env` there. The **Storage** card can move it to another drive.
 
 **With Node.js 22.13+:**
 
@@ -126,7 +188,7 @@ npm run demo -- --assign=M1,F1,M2
 | `MQTT_USER` / `MQTT_PASS` | The gateway must log in with these |
 | `ADMIN_PASSWORD` | The web pages ask for a login (user `admin`) |
 | `TELEGRAM_BOT_TOKEN` | Cleaners with a Telegram chat ID get job messages |
-| `MQTT_PORT`, `HTTP_PORT`, `DATA_DIR` | Ports (default 1883 / 8080) and data folder |
+| `MQTT_PORT`, `HTTP_PORT`, `DATA_DIR` | Ports (default 1883 / 8080) and data folder (when set, the Storage card cannot move it) |
 | `KEEP_DAYS` | How long readings and reports are kept (default 90 days; jobs are kept for good) |
 
 Alert limits, the escalation time (10 min) and each sensor model's report interval are in `data/site.json`. **Set the intervals to match your devices**, because the agents use them to tell when a sensor has gone silent.

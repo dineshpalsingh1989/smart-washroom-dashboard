@@ -54,6 +54,8 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: va
 .spark i.now { background: #c9a7ff; }
 .msg td { font-size: 12px; } .m-sent { color: var(--good); } .m-fail { color: var(--bad); } .m-skip { color: var(--dim); }
 .k-summary { color: #c9a7ff; white-space: pre-line; }
+.bar { height: 12px; background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 6px; overflow: hidden; display: flex; }
+.bar i { display: block; height: 100%; } .bar .b-db { background: #35c6f4; } .bar .b-other { background: #5b6b80; }
 .warnbar { background: #3a2a0c; border: 1px solid #8a6a1f; color: #ffd27a; border-radius: 8px; padding: 8px 12px; }
 .agent { border-left: 4px solid var(--good); }
 .agent.cleaning { border-left-color: var(--warn); } .agent.verifying { border-left-color: var(--accent); } .agent.attention { border-left-color: var(--bad); }
@@ -208,13 +210,14 @@ function render() {
   var open = S.tasks.filter(function (t) { return t.status !== 'verified'; }), closed = S.tasks.filter(function (t) { return t.status === 'verified'; }).slice(0, 8);
   html += '<section class="panel"><h2>Cleaning tasks</h2><div class="err">' + esc(err.task) + '</div>' + (open.length ? open.map(function (t) { return taskHtml(t); }).join('') : '<p class="hint">No open tasks.</p>') +
     (closed.length ? '<details id="verified"><summary>Recently verified (' + closed.length + ')</summary>' + closed.map(function (t) { return taskHtml(t); }).join('') + '</details>' : '') + '</section>';
-  html += gatewayHtml() + messagesHtml() + '<section class="panel" id="setup"></section>';
+  html += gatewayHtml() + storageHtml() + messagesHtml() + '<section class="panel" id="setup"></section>';
 
   var old = $('setup'), sig = JSON.stringify([Object.keys(S.discovered), S.site, err, tgChats, S.telegram.configured, S.telegram.bot, S.telegram.supervisor]);
-  var opened = !!($('verified') && $('verified').open), gwOpen = !!($('gwsteps') && $('gwsteps').open), scrolls = [].map.call(document.querySelectorAll('.feed, .think'), function (el) { return el.scrollTop; });
+  var opened = !!($('verified') && $('verified').open), gwOpen = !!($('gwsteps') && $('gwsteps').open), drOpen = !!($('drives') && $('drives').open), scrolls = [].map.call(document.querySelectorAll('.feed, .think'), function (el) { return el.scrollTop; });
   $('app').innerHTML = html;
   if ($('verified')) $('verified').open = opened;
   if ($('gwsteps')) $('gwsteps').open = gwOpen;
+  if ($('drives')) $('drives').open = drOpen;
   [].forEach.call(document.querySelectorAll('.feed, .think'), function (el, i) { el.scrollTop = scrolls[i] || 0; });
   // Keep the setup forms as they are (typed text, chosen options) unless the setup data changed.
   if (old && sig === setupSig) $('setup').replaceWith(old);
@@ -258,6 +261,26 @@ function telegramHtml() {
         people.map(function (p) { return '<option>' + esc(p) + '</option>'; }).join('') + '</select><button>Use</button></form></td></tr>';
     }).join('') + '</table>' : '<p class="hint">Nobody has messaged the bot yet. Ask them to open it and press Start, then try again.</p>') : '') +
     '<div class="err">' + esc(err.tg) + '</div></div>';
+}
+
+function mb(n) { return n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.round(n / 1e3) + ' kB'; }
+
+// Memory: how full the disk with the data is, what the box itself uses, and the other drives it found.
+function storageHtml() {
+  var s = S.storage, used = s.total - s.free, pct = s.total ? Math.round(100 * used / s.total) : 0, mine = s.db + s.photos;
+  var col = pct >= 95 ? 'var(--bad)' : pct >= 85 ? 'var(--warn)' : 'var(--good)';
+  return '<section class="panel" id="storage"><h2>Storage (memory)</h2>' +
+    '<div class="bar" title="' + pct + '% of the disk used"><i class="b-db" style="width:' + (s.total ? Math.max(0.5, 100 * mine / s.total) : 0) + '%"></i><i class="b-other" style="width:' + (s.total ? 100 * (used - mine) / s.total : 0) + '%"></i></div>' +
+    '<p><b style="color:' + col + '">' + pct + '% used</b> · ' + mb(s.free) + ' free of ' + mb(s.total) +
+    ' · <span style="color:#35c6f4">■</span> washroom data ' + mb(mine) + ' (database ' + mb(s.db) + ', photos ' + mb(s.photos) + ') · <span style="color:#5b6b80">■</span> other files' +
+    (s.daysLeft != null ? ' · at today\'s rate the disk lasts <b>' + (s.daysLeft > 3650 ? '10+ years' : s.daysLeft + ' days') + '</b>' : '') + '</p>' +
+    '<p class="hint">Stored in <span class="mono">' + esc(s.dir) + '</span> · history kept ' + s.keepDays + ' days (KEEP_DAYS); when the disk is almost full the box keeps less and tells the supervisor.</p>' +
+    '<details id="drives"><summary>Drives on this device (' + s.drives.length + ')</summary><table>' + s.drives.map(function (d) {
+      var here = s.dir.toLowerCase().indexOf(d.path.toLowerCase()) === 0 && d.path.length > 1 || s.drives.length === 1;
+      return '<tr><td class="mono">' + esc(d.path) + '</td><td>' + mb(d.free) + ' free of ' + mb(d.total) + '</td><td>' +
+        (s.fixed ? '' : here ? '<span class="hint">data is here</span>' : '<button class="ghost" data-move="' + esc(d.path) + '">Move data here</button>') + '</td></tr>';
+    }).join('') + '</table>' + (s.fixed ? '<p class="hint">The data folder is fixed by DATA_DIR on this box (for example in Docker).</p>' : '<p class="hint">Moving copies everything to that drive; the box switches to it after a restart (by itself when installed as a service).</p>') +
+    '<div class="err">' + esc(err.store) + '</div></details></section>';
 }
 
 function gatewayHtml() {
@@ -321,6 +344,7 @@ document.addEventListener('click', function (e) {
   var b = e.target.closest('button'); if (!b) return;
   if (b.dataset.task && b.dataset.act === 'close' && !confirm('Close job ' + b.dataset.task + ' without the sensors confirming it is clean?')) return;
   if (b.dataset.task) post('/api/task', { id: b.dataset.task, act: b.dataset.act, by: b.dataset.by }, 'task');
+  else if (b.dataset.move && confirm('Copy all washroom data to ' + b.dataset.move + '? The box uses the new place after a restart.')) post('/api/storage/move', { path: b.dataset.move }, 'store').then(function () { if (!err.store) alert('Data copied. ' + (S && S.storage ? 'Restart the box to use the new place (it restarts by itself when installed as a service).' : '')); });
   else if (b.dataset.tgtest) post('/api/telegram/test', { to: b.dataset.tgtest }, 'tg');
   else if (b.dataset.tgclear && confirm('Remove the Telegram bot token? Messages will stop.')) post('/api/telegram', { token: '' }, 'tg');
   else if (b.dataset.tgfind) api('/api/telegram/chats').then(function (r) { err.tg = r.error || ''; tgChats = r.chats || null; setupSig = ''; render(); });
@@ -367,7 +391,7 @@ function refresh(force) {
   return api('/api/state').then(function (s) {
     if (s.error) { $('conn').textContent = s.error; return; }
     S = s;
-    $('conn').innerHTML = '<b>●</b> live · ' + hm(s.now);
+    $('conn').innerHTML = '<b>●</b> live · ' + hm(s.now) + ' · v' + esc(s.version);
     var a = document.activeElement, setup = $('setup');
     if (!force && setup && setup.contains(a) && a.matches('input:not([type=checkbox]), select')) return; // don't wipe a form being filled in
     render();

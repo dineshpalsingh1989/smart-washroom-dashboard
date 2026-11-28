@@ -2,3 +2,4 @@ server/node_modules
 data
 .git
 docs
+data-location.json
