@@ -1,0 +1,70 @@
+# Runs the real installers on fresh machines: Linux with Docker, Linux without Docker (Node.js service), Windows without Docker.
+# Each one must end with the box answering on port 8080 and asking for the printed login.
+name: Test installers
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [install.sh, install.ps1, server/**, .github/workflows/test-installers.yml]
+  pull_request:
+    paths: [install.sh, install.ps1, server/**, .github/workflows/test-installers.yml]
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        docker: ['1', '0']
+    name: linux (${{ matrix.docker == '1' && 'Docker found' || 'no Docker' }})
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the package zip, as a release does
+        run: |
+          (cd server && npm ci --omit=dev)
+          mkdir -p out/smart-washroom-box
+          cp -R index.html ops.html js assets server README.md install.sh install.ps1 docker-compose.yml Dockerfile out/smart-washroom-box/
+          (cd out && zip -qr ../box.zip smart-washroom-box)
+      - name: Build the Docker image from this code
+        if: matrix.docker == '1'
+        run: docker build -t washroom-test .
+      - name: Hide Docker
+        if: matrix.docker == '0'
+        run: sudo systemctl stop docker.socket docker.service
+      - name: Run the installer
+        run: USE_DOCKER=${{ matrix.docker }} IMAGE=washroom-test ZIP_URL="file://$PWD/box.zip" bash install.sh
+      - name: The box answers and asks for the login
+        run: |
+          for i in $(seq 1 30); do code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/state || true); [ "$code" = 401 ] && break; sleep 2; done
+          echo "without login: HTTP $code"; test "$code" = 401
+          . ~/smart-washroom-data/box.env
+          curl -sf -u "admin:$ADMIN_PASSWORD" http://localhost:8080/api/state | grep -o '"version":"[^"]*"'
+      - name: Running it again updates in place
+        run: USE_DOCKER=${{ matrix.docker }} IMAGE=washroom-test ZIP_URL="file://$PWD/box.zip" bash install.sh && sleep 5 && . ~/smart-washroom-data/box.env && curl -sf -u "admin:$ADMIN_PASSWORD" http://localhost:8080/api/state > /dev/null
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build the package zip, as a release does
+        shell: pwsh
+        run: |
+          Push-Location server; npm ci --omit=dev; Pop-Location
+          New-Item -ItemType Directory out/smart-washroom-box | Out-Null
+          Copy-Item index.html, ops.html, js, assets, server, README.md, install.sh, install.ps1, docker-compose.yml, Dockerfile out/smart-washroom-box -Recurse
+          Compress-Archive out/smart-washroom-box box.zip
+      - name: Run the installer (Windows PowerShell)
+        shell: powershell
+        run: |
+          $env:USE_DOCKER = '0'; $env:NO_SHORTCUTS = '1'; $env:ZIP_URL = "$PWD\box.zip"
+          & .\install.ps1
+      - name: The box answers and asks for the login
+        shell: pwsh
+        run: |
+          $code = 0
+          foreach ($i in 1..30) { try { Invoke-WebRequest http://localhost:8080/api/state -UseBasicParsing | Out-Null } catch { $code = [int]$_.Exception.Response.StatusCode }; if ($code -eq 401) { break }; Start-Sleep 2 }
+          "without login: HTTP $code"; if ($code -ne 401) { exit 1 }
+          $pw = (Get-Content "$env:USERPROFILE\SmartWashroomData\box.env" | Where-Object { $_ -like 'ADMIN_PASSWORD=*' }) -replace '^ADMIN_PASSWORD=', ''
+          $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("admin:$pw"))
+          (Invoke-RestMethod http://localhost:8080/api/state -Headers @{ Authorization = "Basic $auth" }).version

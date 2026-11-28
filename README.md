@@ -19,14 +19,16 @@
 
 ![Get running in 3 steps](docs/install-steps.svg)
 
-**Step 1: run one command.** The installer:
-- installs Node.js if it is missing
-- downloads the box
+**Step 1: run one command.** The installer first **looks for Docker** on the device:
+- **Docker installed and running:** it downloads the ready-made Docker package and runs the box as a container that starts with Docker.
+- **No Docker:** it installs Node.js if needed and runs the box as a service (Linux/Pi) or with a start-at-login shortcut (Windows).
+
+Either way, the installer:
 - creates logins
 - makes the box start by itself after a reboot
 - prints the address and passwords
 
-Run the same command again to **update**; your data and passwords are kept.
+Run the same command again to **update**; your data and passwords are kept, even if you switch between Docker and no Docker. To choose yourself, set `USE_DOCKER=1` (always Docker) or `USE_DOCKER=0` (never) before the command (Windows: run `$env:USE_DOCKER='0'` first).
 
 | Device | Command |
 |---|---|
