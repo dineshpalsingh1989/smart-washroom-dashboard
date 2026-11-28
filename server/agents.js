@@ -1,0 +1,275 @@
+/* Washroom agents and the manager agent. Pure logic: no network, no files (the manager gets a db handle).
+ * One agent per washroom watches the sensors assigned to it, decides when the washroom needs cleaning,
+ * asks the manager for a cleaner, then checks the sensors to confirm the job was really done.
+ * The manager dispatches cleaners, escalates when nobody responds, and stores every report. */
+
+const MIN = 60e3;
+const CLEAN_TYPES = { ODOUR: 'Bad odour', ODOUR_RISING: 'Odour rising', TISSUE: 'Tissue low', TISSUE_SOON: 'Tissue running out', USAGE: 'Heavy use' };
+const ACTIVE = ['assigned', 'accepted', 'cleaning', 'done'];
+
+// Minutes until a straight-line trend through the last points reaches `target` (null if it never will).
+export function minutesTo(series, target) {
+  const pts = series.slice(-4);
+  if (pts.length < 3) return null;
+  const n = pts.length, mt = pts.reduce((a, p) => a + p[0], 0) / n, mv = pts.reduce((a, p) => a + p[1], 0) / n;
+  let num = 0, den = 0;
+  for (const [t, v] of pts) { num += (t - mt) * (v - mv); den += (t - mt) ** 2; }
+  if (!den || !num) return null;
+  const ms = (target - pts[n - 1][1]) / (num / den);
+  return ms > 0 ? ms / MIN : null;
+}
+
+
+export class WashroomAgent {
+  constructor(wr, site, mgr) {
+    this.wr = wr; this.site = site; this.mgr = mgr;
+    this.sensors = {};   // eui -> { model, position, data, t, rssi, snr, series }
+    this.c = { day: null, todayIn: 0, todayOut: 0, sinceClean: 0, prev: {} }; // prev: last totals per people counter (a washroom can have several doors)
+    this.health = {};    // 'eui:TYPE' -> text
+    this.log = [];
+  }
+
+  say(t, text) { this.log.unshift({ t, text }); this.log.length = Math.min(this.log.length, 40); }
+  get th() { return this.site.thresholds; }
+  task() { return this.mgr.activeTask(this.wr.id); }
+
+  uplink(eui, s, data, meta, t) {
+    const day = this.mgr.dayOf(t);
+    if (this.c.day !== day) Object.assign(this.c, { day, todayIn: 0, todayOut: 0 });
+    const sen = this.sensors[eui] ||= { series: [] };
+    Object.assign(sen, { model: s.model, position: s.position, data, t, rssi: meta.rssi, snr: meta.snr });
+    const th = this.th, where = s.position || eui.slice(-4);
+
+    if (s.model === 'VS350' && data.total_in != null) {
+      // Deltas of the device's running uint16 totals, so a lost uplink loses no counts.
+      const p = (this.c.prev ||= {})[eui];
+      if (p) {
+        const dIn = (data.total_in - p[0] + 65536) % 65536, dOut = (data.total_out - p[1] + 65536) % 65536;
+        if (dIn < 5000 && dOut < 5000) { this.c.todayIn += dIn; this.c.todayOut += dOut; this.c.sinceClean += dIn; } // bigger jump = counter reset, skip it
+      }
+      this.c.prev[eui] = [data.total_in, data.total_out];
+      if (this.c.sinceClean >= th.usageClean) this.need(t, 'USAGE', `${this.c.sinceClean} visitors since last clean`);
+    } else if (s.model === 'GS301' && data.nh3 != null) {
+      sen.series.push([t, data.nh3]); sen.series = sen.series.slice(-12);
+      const soon = minutesTo(sen.series, th.nh3);
+      if (data.nh3 >= th.nh3) this.need(t, 'ODOUR', `NH₃ ${data.nh3} ppm (limit ${th.nh3})`);
+      else if (data.h2s >= th.h2s) this.need(t, 'ODOUR', `H₂S ${data.h2s} ppm (limit ${th.h2s})`);
+      else if (soon != null && soon < 30) this.need(t, 'ODOUR_RISING', `NH₃ ${data.nh3} ppm and rising, will pass ${th.nh3} in ~${Math.max(1, Math.round(soon))} min`);
+    } else if (s.model === 'WS201' && data.remaining != null) {
+      const last = sen.series.at(-1);
+      if (last && data.remaining > last[1] + 20) sen.series = []; // new roll fitted
+      sen.series.push([t, data.remaining]); sen.series = sen.series.slice(-12);
+      const soon = minutesTo(sen.series, th.tissueLow);
+      if (data.remaining < th.tissueLow) this.need(t, 'TISSUE', `${where} at ${data.remaining}%`, eui);
+      else if (soon != null && soon < 45) this.need(t, 'TISSUE_SOON', `${where} at ${data.remaining}%, low in ~${Math.max(1, Math.round(soon))} min`, eui);
+    }
+    this.verify(t);
+  }
+
+  need(t, type, detail, eui = null) {
+    if (this.mgr.request(this, { type, detail, eui }, t)) this.say(t, `${CLEAN_TYPES[type]}: ${detail}. Asked the manager for a cleaner.`);
+  }
+
+  cleanerDone(task, t) {
+    if (task.reasons.some(x => x.type === 'USAGE')) this.c.sinceClean = 0;
+    this.say(t, `${task.cleaner} says done. Checking the sensors to confirm.`);
+    this.verify(t);
+  }
+
+  // After the cleaner presses Done, wait for fresh readings that prove the problem is gone.
+  verify(t) {
+    const task = this.task();
+    if (!task || task.status !== 'done') return;
+    const th = this.th, fresh = Object.entries(this.sensors).filter(([, s]) => s.t > task.tDone);
+    const open = [], notes = [];
+    for (const x of task.reasons) {
+      if (x.type === 'ODOUR' || x.type === 'ODOUR_RISING') {
+        const g = fresh.find(([, s]) => s.model === 'GS301');
+        const hasGs = Object.values(this.sensors).some(s => s.model === 'GS301');
+        if (!hasGs) notes.push('no odour sensor to confirm');
+        else if (!g) open.push('waiting for odour reading');
+        else if (g[1].data.nh3 < th.nh3 * 0.7 && g[1].data.h2s < th.h2s) notes.push(`air OK (NH₃ ${g[1].data.nh3} ppm)`);
+        else open.push(`NH₃ still ${g[1].data.nh3} ppm`);
+      } else if (x.type === 'TISSUE' || x.type === 'TISSUE_SOON') {
+        const s = this.sensors[x.eui];
+        if (!s) notes.push('tissue sensor removed');
+        else if (s.t <= task.tDone) open.push(`waiting for ${s.position || 'tissue'} reading`);
+        else if (s.data.remaining >= th.tissueFull) notes.push(`${s.position || 'roll'} refilled (${s.data.remaining}%)`);
+        else open.push(`${s.position || 'roll'} still ${s.data.remaining}%`);
+      } else notes.push('usage counter reset');
+    }
+    if (!open.length) { this.say(t, `Verified clean: ${notes.join(', ')}. Reported to manager.`); return this.mgr.verified(task, notes, t); }
+    const waiting = open.every(o => o.startsWith('waiting'));
+    const window = 2.5 * Math.max(...Object.values(this.sensors).map(s => this.site.intervals[s.model] || 600)) * 1000 + 2 * MIN;
+    if (!waiting || t - task.tDone > window) {
+      this.say(t, `Not clean yet: ${open.join(', ')}. Sent back to the cleaner.`);
+      this.mgr.failed(task, open, t);
+    }
+  }
+
+  // Sensor health: silent, low battery, weak radio. Raised to the manager once, cleared once.
+  tick(t) {
+    const th = this.th, now = {};
+    for (const [eui, s] of Object.entries(this.sensors)) {
+      const name = `${s.model} ${s.position || eui}`, every = this.site.intervals[s.model] || 600;
+      if (t - s.t > 2.5 * every * 1000) now[eui + ':OFFLINE'] = `${name} silent for ${Math.round((t - s.t) / MIN)} min`;
+      if (s.data.battery != null && s.data.battery < th.battery) now[eui + ':BATTERY'] = `${name} battery ${s.data.battery}%`;
+      if (s.rssi != null && s.rssi < th.rssi) now[eui + ':SIGNAL'] = `${name} weak signal (RSSI ${s.rssi} dBm)`;
+    }
+    for (const k of Object.keys(now)) if (!this.health[k]) { this.say(t, `Sensor problem: ${now[k]}.`); this.mgr.report(this.wr.id, 'health', `⚠ ${now[k]}`, t); }
+    for (const k of Object.keys(this.health)) if (!now[k]) { this.say(t, `Sensor back to normal: ${this.health[k]}.`); this.mgr.report(this.wr.id, 'health', `✓ fixed: ${this.health[k]}`, t); }
+    this.health = now;
+    this.verify(t);
+  }
+
+  status() {
+    const task = this.task(), issues = Object.values(this.health);
+    const g = Object.values(this.sensors).find(s => s.model === 'GS301');
+    return {
+      id: this.wr.id, name: this.wr.name, gender: this.wr.gender, level: this.wr.level, cleaners: this.wr.cleaners || [],
+      state: task ? (task.status === 'done' ? 'verifying' : 'cleaning') : issues.length ? 'attention' : 'ok',
+      doing: task ? `${task.reasons.map(x => CLEAN_TYPES[x.type]).join(' + ')} · ${task.cleaner || 'no cleaner'} · ${task.status}` :
+        issues.length ? issues[0] : 'All good. Watching sensors.',
+      visitorsToday: this.c.todayIn, insideNow: Math.max(0, this.c.todayIn - this.c.todayOut), sinceClean: this.c.sinceClean,
+      air: g ? { nh3: g.data.nh3, h2s: g.data.h2s, temp: g.data.temperature, rh: g.data.humidity } : null,
+      sensors: Object.entries(this.sensors).map(([eui, s]) => ({ eui, model: s.model, position: s.position, data: s.data, t: s.t, rssi: s.rssi, snr: s.snr })),
+      issues, log: this.log.slice(0, 12)
+    };
+  }
+
+  snapshot() { return { sensors: this.sensors, c: this.c, health: this.health, log: this.log }; }
+  restore(s) { if (s) Object.assign(this, s); }
+}
+
+export class Manager {
+  constructor(site, db, notify = () => {}) {
+    this.site = site; this.db = db; this.notify = notify; this.agents = {}; this.reports = []; this.tasks = [];
+    db.exec(`CREATE TABLE IF NOT EXISTS uplinks (t INTEGER, eui TEXT, model TEXT, wr TEXT, fcnt INTEGER, rssi REAL, snr REAL, sf INTEGER, freq REAL, hex TEXT, data TEXT);
+      CREATE TABLE IF NOT EXISTS reports (t INTEGER, wr TEXT, kind TEXT, text TEXT);
+      CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, wr TEXT, status TEXT, t INTEGER, json TEXT);
+      CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
+      CREATE INDEX IF NOT EXISTS up_t ON uplinks(t);`);
+    this.tasks = db.prepare(`SELECT json FROM tasks WHERE t > ? ORDER BY t DESC LIMIT 200`).all(Date.now() - 7 * 86400e3).map(x => JSON.parse(x.json));
+    this.reports = db.prepare(`SELECT * FROM reports ORDER BY t DESC LIMIT 200`).all().map(x => ({ ...x }));
+    this.seq = this.tasks.length ? Math.max(...this.tasks.map(x => +x.id.split('-').pop())) : 0;
+  }
+
+  dayOf(t) { return new Date(t + this.site.tz * 3600e3).toISOString().slice(0, 10); }
+  activeTask(wr) { return this.tasks.find(x => x.wr === wr && ACTIVE.includes(x.status)); }
+  cleaner(name) { return this.site.cleaners.find(c => c.name === name); }
+
+  report(wr, kind, text, t) {
+    const rep = { t, wr, kind, text };
+    this.reports.unshift(rep); this.reports.length = Math.min(this.reports.length, 200);
+    this.db.prepare(`INSERT INTO reports VALUES (?,?,?,?)`).run(t, wr, kind, text);
+  }
+
+  save(task) {
+    this.db.prepare(`INSERT OR REPLACE INTO tasks VALUES (?,?,?,?,?)`).run(task.id, task.wr, task.status, task.tCreated, JSON.stringify(task));
+  }
+
+  storeUplink(t, eui, model, wr, meta, hex, data) {
+    this.db.prepare(`INSERT INTO uplinks VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(t, eui, model, wr, meta.fCnt ?? null, meta.rssi ?? null, meta.snr ?? null, meta.sf ?? null, meta.freq ?? null, hex, JSON.stringify(data));
+  }
+
+  // Least busy cleaner of this washroom; anyone else if all of them are busy or excluded.
+  pick(wr, exclude = []) {
+    const busy = n => this.tasks.filter(x => x.cleaner === n && ACTIVE.includes(x.status)).length;
+    const names = this.site.cleaners.map(c => c.name).filter(n => !exclude.includes(n));
+    const own = names.filter(n => (wr.cleaners || []).includes(n));
+    const pool = own.filter(n => !busy(n)).length ? own : names;
+    return pool.sort((a, b) => busy(a) - busy(b))[0] || null;
+  }
+
+  tell(task, text) { const c = this.cleaner(task.cleaner); if (c) this.notify(c, text); }
+
+  // Agent asks for cleaning. Returns true if this is a new need (new task or new reason on the open one).
+  request(agent, reason, t) {
+    const wr = agent.wr;
+    let task = this.activeTask(wr.id);
+    if (task) {
+      // A warning (rising / soon) and the real problem for the same thing are one need: upgrade instead of adding.
+      const fam = x => x.type.replace(/_RISING|_SOON/, ''), same = task.reasons.find(x => fam(x) === fam(reason) && x.eui === reason.eui);
+      if (same && (same.type === reason.type || same.type === fam(same))) return false;
+      if (same) Object.assign(same, reason); else task.reasons.push(reason);
+      this.save(task);
+      this.report(wr.id, 'task', `${task.id}: also ${reason.detail}`, t);
+      this.tell(task, `${wr.name}: also ${reason.detail}`);
+      return true;
+    }
+    task = { id: `WO-${this.dayOf(t).slice(2).replace(/-/g, '')}-${String(++this.seq).padStart(3, '0')}`, wr: wr.id, wrName: wr.name,
+      reasons: [reason], status: 'assigned', cleaner: this.pick(wr), tCreated: t, tAssigned: t, attempts: 0, escalations: 0, history: [] };
+    this.step(task, 'assigned', t, `to ${task.cleaner || 'nobody (no cleaners set up)'}`);
+    this.tasks.unshift(task); this.tasks.length = Math.min(this.tasks.length, 200); this.save(task);
+    this.report(wr.id, 'task', `${task.id} opened: ${reason.detail}. Sent to ${task.cleaner || 'nobody'}.`, t);
+    this.tell(task, `Please clean ${wr.name}: ${reason.detail}. Task ${task.id}.`);
+    return true;
+  }
+
+  step(task, status, t, note = '') { task.status = status; task.history.push({ t, status, note }); }
+
+  // Cleaner presses a button: accept, start, done.
+  action(id, act, by, t) {
+    const task = this.tasks.find(x => x.id === id), next = { accept: 'accepted', start: 'cleaning', done: 'done' }[act];
+    if (!task || !next || !ACTIVE.includes(task.status) || task.status === 'done') return { error: 'task not open' };
+    if (by && by !== task.cleaner) { task.cleaner = by; } // another cleaner took it over
+    if (act === 'accept') task.tAccepted = t;
+    if (act === 'start') { task.tAccepted ||= t; task.tStart = t; }
+    if (act === 'done') { task.tAccepted ||= t; task.tStart ||= t; task.tDone = t; }
+    this.step(task, next, t, by || '');
+    this.report(task.wr, 'task', `${task.id}: ${task.cleaner} ${{ accept: 'accepted', start: 'started cleaning', done: 'finished, agent is checking sensors' }[act]}`, t);
+    this.save(task);
+    if (act === 'done') this.agents[task.wr]?.cleanerDone(task, t);
+    return { ok: true, task };
+  }
+
+  verified(task, notes, t) {
+    task.tVerified = t; this.step(task, 'verified', t, notes.join(', '));
+    const mins = (a, b) => b && a ? Math.round((b - a) / MIN) : '?';
+    this.report(task.wr, 'done', `${task.id} verified clean by sensors (${notes.join(', ')}). Response ${mins(task.tCreated, task.tAccepted)} min, cleaning ${mins(task.tStart, task.tDone)} min, by ${task.cleaner}.`, t);
+    this.save(task);
+  }
+
+  failed(task, open, t) {
+    task.attempts++; task.tAssigned = t; delete task.tDone;
+    this.step(task, 'assigned', t, `recheck: ${open.join(', ')}`);
+    this.report(task.wr, 'task', `${task.id} NOT clean yet (${open.join(', ')}). Sent back to ${task.cleaner}.`, t);
+    this.tell(task, `${task.wrName} is not clean yet: ${open.join(', ')}. Please recheck. Task ${task.id}.`);
+    this.save(task);
+  }
+
+  // Escalation: nobody accepted in time -> next cleaner; cleaning too long -> flag it once.
+  tick(t) {
+    for (const task of this.tasks) {
+      if (task.status === 'assigned' && t - task.tAssigned > this.site.ackMin * MIN) {
+        const wr = this.site.washrooms.find(w => w.id === task.wr) || { cleaners: [] };
+        const prev = task.cleaner, next = this.pick(wr, [prev]) || prev;
+        task.cleaner = next; task.tAssigned = t; task.escalations++;
+        this.step(task, 'assigned', t, `escalated from ${prev}`);
+        this.report(task.wr, 'escalation', `${task.id}: ${prev} did not respond in ${this.site.ackMin} min. Reassigned to ${next}.`, t);
+        this.tell(task, `URGENT: please clean ${task.wrName}: ${task.reasons.map(x => x.detail).join('; ')}. Task ${task.id}.`);
+        this.save(task);
+      } else if (['accepted', 'cleaning'].includes(task.status) && !task.overdue && t - (task.tStart || task.tAccepted) > this.site.cleanMin * MIN) {
+        task.overdue = true;
+        this.report(task.wr, 'escalation', `${task.id}: ${task.cleaner} has been on it over ${this.site.cleanMin} min.`, t);
+        this.save(task);
+      }
+    }
+  }
+
+  summary(t) {
+    const day = this.dayOf(t), today = this.tasks.filter(x => this.dayOf(x.tCreated) === day), done = today.filter(x => x.status === 'verified');
+    const avg = arr => arr.length ? Math.round(arr.reduce((a, b) => a + b, 0) / arr.length / MIN) : null;
+    return {
+      tasksToday: today.length, verifiedToday: done.length, open: this.tasks.filter(x => ACTIVE.includes(x.status)).length,
+      avgResponseMin: avg(today.filter(x => x.tAccepted).map(x => x.tAccepted - x.tCreated)),
+      avgCleanMin: avg(done.filter(x => x.tStart).map(x => x.tDone ? x.tDone - x.tStart : x.tVerified - x.tStart)),
+      firstTimeRight: done.length ? Math.round(100 * done.filter(x => !x.attempts).length / done.length) : null,
+      escalations: today.reduce((a, x) => a + x.escalations, 0),
+      visitorsToday: Object.values(this.agents).reduce((a, g) => a + g.c.todayIn, 0),
+      byCleaner: this.site.cleaners.map(c => ({ name: c.name, done: done.filter(x => x.cleaner === c.name).length, active: this.tasks.filter(x => x.cleaner === c.name && ACTIVE.includes(x.status)).length }))
+    };
+  }
+}
+
+export { CLEAN_TYPES };

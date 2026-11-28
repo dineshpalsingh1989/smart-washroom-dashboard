@@ -1,0 +1,134 @@
+/* Live mode (index.html?live=1, served by the box): the floor and Data centre run on the real sensors.
+ * - Readings: real uplinks from the box replace the simulated ones (same decoder, same Platform).
+ * - People: each +N on a real VS350 sends N visitors into that washroom.
+ * - Cleaners: a job appears when a washroom agent opens it; the cleaner walks over when the real cleaner accepts,
+ *   and the job turns Resolved only when the agent has verified it with the sensors.
+ * - Floor plan: the washrooms and cleaners set up on the box (any number, any level). The page reloads when they change.
+ * - Data centre: each desk is a washroom agent saying what it is doing; the walking supervisor is the manager reporting to you. */
+(function () {
+  'use strict';
+  if (!new URLSearchParams(location.search).has('live')) return;
+  var Sim = window.Sim, Pf = Sim.Platform, S = Sim.S;
+  var STATUS = { assigned: 'Open', accepted: 'Dispatched', cleaning: 'In progress', done: 'In progress', verified: 'Resolved' };
+  var since = 0, first = true, prevVs = {}, byEui = {}, ordersById = {};
+
+  // The box decides alerts and statuses; the page only mirrors them.
+  var update = Pf.update.bind(Pf);
+  Pf.raise = function () {};
+  Pf.update = function () {};
+
+  function get(path) { return fetch(path, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }); }
+
+  // ---------- floor plan from the box, before the page boots ----------
+  var siteSig = null;
+  function sig(site) { return JSON.stringify(site.washrooms.map(function (w) { return [w.id, w.gender, w.level, w.cleaners]; }).concat(site.cleaners.map(function (c) { return c.name; }))); }
+  function applySite(site) {
+    if (!site.washrooms.length) return; // nothing set up yet: keep the demo floor
+    var byLevel = {};
+    site.washrooms.forEach(function (w) { (byLevel[w.level] = byLevel[w.level] || []).push({ id: w.id, gender: w.gender }); });
+    var nos = Object.keys(byLevel).map(Number).sort(function (a, b) { return a - b; });
+    window.liveLayout = nos.map(function (n) { return { no: n, washrooms: byLevel[n] }; });
+    // Each cleaner waits in the janitor room of the first level they cover (3 fit per room); a level with nobody gets a stand-in.
+    var list = [], per = {};
+    site.cleaners.forEach(function (c, i) {
+      var w = site.washrooms.filter(function (x) { return x.cleaners.indexOf(c.name) >= 0; })[0], idx = w ? nos.indexOf(w.level) : -1;
+      if (idx < 0 || (per[idx] = (per[idx] || 0) + 1) > 3) return;
+      list.push([c.name, idx, i % 2 ? 'M' : 'F']);
+    });
+    nos.forEach(function (n, idx) { if (!per[idx]) list.push(['Cleaner L' + n, idx, 'F']); });
+    World.CONFIG.cleaners = list;
+    siteSig = sig(site);
+  }
+  window.liveSetup = get('/api/state').then(function (st) { applySite(st.site); }).catch(function () {});
+
+  // Box sensor (washroom + model + spot) -> the matching device drawn on the floor.
+  function mapSensors(sensors) {
+    byEui = {};
+    var used = {};
+    Object.keys(sensors).sort().forEach(function (eui) {
+      var s = sensors[eui], w = S.washrooms.filter(function (x) { return x.id === s.washroom; })[0];
+      if (!w) return; // washroom not on the drawn floor plan: it still works on the agents page
+      var free = w.devices.filter(function (d) { return d.model === s.model && !used[d.id]; });
+      var n = /(\d+)/.exec(s.position || ''), want = s.model === 'WS201' && n ? free.filter(function (d) { return d.cubIdx === +n[1] - 1; })[0] : null;
+      var d = want || free[0];
+      if (!d) return;
+      used[d.id] = true; d.devEUI = eui; byEui[eui] = d;
+    });
+  }
+
+  function ingest(row) {
+    var d = byEui[row.eui];
+    if (!d || d.model !== row.model) return;
+    var bytes = row.hex.match(/../g).map(function (h) { return parseInt(h, 16); });
+    var up = { seq: ++S.upSeq, t: row.t, dev: d, fPort: MSCodec.FPORT, fCnt: row.fcnt, bytes: bytes, hex: row.hex,
+      rssi: row.rssi, snr: row.snr, sf: row.sf || '?', freq: row.freq, kind: 'periodic' };
+    d.fCnt = row.fcnt;
+    Pf.ingest(up);
+    var dec = up.decoded;
+    if (d.model === 'WS201' && dec.remaining != null) d.disp.len = World.CONFIG.rollLengthM * dec.remaining / 100; // cleaner refills what is really low
+    if (d.model === 'VS350' && dec.total_in != null) {
+      var p = prevVs[row.eui], n = p == null ? 0 : (dec.total_in - p + 65536) % 65536;
+      prevVs[row.eui] = dec.total_in;
+      if (!first && n > 0 && n < 50) for (var i = 0; i < n; i++) setTimeout(Sim.spawnVisitor, i * 1500 + Math.random() * 1000, d.wr);
+    }
+    if (!first) S.pulses.push({ dev: d, t0: performance.now() });
+  }
+
+  function syncTask(t) {
+    var w = S.washrooms.filter(function (x) { return x.id === t.wr; })[0];
+    if (!w) return;
+    var type = t.reasons[0].type.replace(/_RISING|_SOON/, ''), status = STATUS[t.status] || 'Open';
+    var o = ordersById[t.id], detail = t.reasons.map(function (x) { return x.detail; }).join(' · ') + (t.status === 'done' ? ' · agent checking sensors' : '');
+    if (!o) {
+      o = ordersById[t.id] = { id: t.id, wr: w, type: type, dev: w.devices[0], tCreated: t.tCreated, status: status, cleaner: t.cleaner, detail: detail, live: true,
+        tDispatched: 0, tOnSite: 0, tResolved: 0 };
+      Pf.orders.unshift(o);
+      Pf.orders.sort(function (a, b) { return b.tCreated - a.tCreated; });
+      if (!first) Pf.emit('order', o); // toast + red beacon in the Data centre
+    }
+    o.detail = detail;
+    o.tDispatched = t.tAccepted || 0; o.tOnSite = t.tStart || 0; o.tResolved = t.tVerified || 0;
+    // Walk the cleaner over once the real cleaner accepts; again if the agent sends the job back.
+    if (t.status === 'assigned') o.sent = false;
+    if ((t.status === 'accepted' || t.status === 'cleaning') && !o.sent) o.sent = Sim.sendCleaner(o, t.cleaner);
+    o.cleaner = t.cleaner;
+    if (o.status !== status) update(o, status);
+  }
+
+  function poll() {
+    return Promise.all([get('/api/state'), get('/api/uplinks?since=' + since)]).then(function (r) {
+      var st = r[0], rows = r[1].rows;
+      if (siteSig && sig(st.site) !== siteSig) return location.reload(); // washrooms or cleaners changed in setup
+      mapSensors(st.site.sensors);
+      if (Math.abs(S.t - Date.now()) > 3000) S.t = Date.now(); // stay on the wall clock (tab in background, slow frames)
+      rows.forEach(function (row) { ingest(row); since = Math.max(since, row.t); });
+      st.tasks.slice().reverse().forEach(syncTask);
+      first = rows.length >= 2000; // still catching up on today's history
+      setBadge('LIVE · ' + Object.keys(byEui).length + ' SENSORS', true);
+      if (window.Office && Office.setAgents) Office.setAgents(st.agents, st.manager.reports);
+    }).catch(function () { setBadge('BOX OFFLINE', false); });
+  }
+
+  function setBadge(text, ok) {
+    var b = document.querySelector('.badge-sim');
+    if (!b) return;
+    b.textContent = text; b.title = 'Readings, people counts and cleaning jobs come from the washroom box (real sensors).';
+    b.style.color = ok ? '#53c556' : '#ff6b6b'; b.style.borderColor = ok ? '#23713f' : '#8a2a2a';
+  }
+
+  function start() {
+    if (!S.devices.length) return setTimeout(start, 100); // wait for the page to boot
+    ['speed', 'jump'].forEach(function (id) { var el = document.getElementById(id); if (el) el.style.display = 'none'; });
+    var b = document.querySelector('.badge-sim');
+    if (b && !document.getElementById('setupBtn')) {
+      var a = document.createElement('a');
+      a.id = 'setupBtn'; a.href = '/'; a.target = 'washroom-agents'; a.className = 'pill'; a.textContent = '⚙ Setup & agents';
+      a.title = 'Washrooms, sensors, cleaners, agents and manager reports';
+      a.style.cssText = 'color:#e3ebf5;text-decoration:none;background:#17324a;border-color:#24506f;font-weight:600';
+      b.parentNode.insertBefore(a, b);
+    }
+    since = Sim.mytMidnight(Date.now()); // today's history fills the charts; only new counts send people in
+    poll().then(function () { setInterval(poll, 2000); }); // shortcut: polling; switch to server-sent events if many screens are open
+  }
+  start();
+})();

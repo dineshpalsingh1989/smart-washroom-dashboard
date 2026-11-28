@@ -5,7 +5,7 @@
   var K = 0.5, ZF = 0.95, WALL = 3.4, RW = 16, RD = 9.2; // room metres
   var C = World.CONFIG, Pf = Sim.Platform;
   var O = { cv: null, g: null, w: 0, h: 0, dpr: 1, S: 50, OX: 0, OY: 0, hits: [], hover: null, alertUntil: 0, people: [], last: 0, sceneCv: null };
-  var WR_HEX = { M1: '#338ced', F1: '#e76624', M2: '#00a888', F2: '#d28e05' };
+  var WR_HEX = World.WR_HEX;
   var STATUS = { Open: '#ff8a8a', Dispatched: '#ffd27a', 'In progress': '#7fdcff', Resolved: '#7ee08f' };
 
   function X(x) { return O.OX + x * O.S; }
@@ -22,7 +22,7 @@
     { key: 'wr', title: 'WASHROOM STATUS', x0: 0.5, x1: 3.75, z0: 2.36, z1: 3.16 },
     { key: 'nh3', title: 'NH₃ · GS301 ODOUR', x0: 0.5, x1: 3.75, z0: 1.5, z1: 2.3 },
     { key: 'foot', title: 'FOOTFALL · VS350', x0: 0.5, x1: 3.75, z0: 0.64, z1: 1.44 },
-    { key: 'live', title: 'LIVE FLOOR · L1 + L2', x0: 3.95, x1: 12.05, z0: 1.3, z1: 3.16 },
+    { key: 'live', title: 'LIVE FLOOR', x0: 3.95, x1: 12.05, z0: 1.3, z1: 3.16 },
     { key: 'kpi', title: 'KEY INDICATORS', x0: 3.95, x1: 12.05, z0: 0.64, z1: 1.22 },
     { key: 'net', title: 'LoRaWAN UPLINKS · GW-01', x0: 12.25, x1: 15.5, z0: 1.5, z1: 3.16 },
     { key: 'wo', title: 'ALERTS & WORK ORDERS', x0: 12.25, x1: 15.5, z0: 0.64, z1: 1.44 }
@@ -84,7 +84,7 @@
   function wrs() { return Sim.S.washrooms.map(function (w) { return Pf.wr[w.id]; }); }
   var CONTENT = {
     wr: function (x, y, w, h, now, mini) {
-      var g = O.g, W = wrs(), tw = w / 4;
+      var g = O.g, W = wrs(), tw = w / Math.max(4, W.length), fh = Math.min(h, tw * 1.3); // any number of washrooms
       W.forEach(function (r, i) {
         var tx = x + i * tw + 2, th = C.thresholds, inside = Math.max(0, r.todayIn - r.todayOut);
         var bad = r.nh3 >= th.nh3 || r.h2s >= th.h2s, low = Object.keys(r.tissue).some(function (k) { return r.tissue[k] < th.tissueLow; });
@@ -92,9 +92,9 @@
         g.fillStyle = '#0e1b2a'; g.fillRect(tx, y, tw - 4, h);
         g.fillStyle = col; g.fillRect(tx, y, tw - 4, 3);
         if (mini) return;
-        g.textBaseline = 'top'; font(h * 0.2, 700); g.fillStyle = '#e3ebf5'; g.fillText(r.w.id, tx + 4, y + 6);
-        font(h * 0.34, 700); g.fillText(inside, tx + 4, y + h * 0.33);
-        font(h * 0.15); g.fillStyle = '#8fa1b5'; g.fillText('inside · NH₃ ' + (r.nh3 == null ? '–' : r.nh3.toFixed(1)), tx + 4, y + h * 0.75);
+        g.textBaseline = 'top'; font(fh * 0.2, 700); g.fillStyle = '#e3ebf5'; g.fillText(r.w.id, tx + 4, y + 6);
+        font(fh * 0.34, 700); g.fillText(inside, tx + 4, y + h * 0.33);
+        font(fh * 0.15); g.fillStyle = '#8fa1b5'; g.fillText('inside · NH₃ ' + (r.nh3 == null ? '–' : r.nh3.toFixed(1)), tx + 4, y + h * 0.75);
       });
     },
     nh3: function (x, y, w, h, now, mini) {
@@ -263,6 +263,7 @@
       if (p.seated) drawSeated(p, now);
       else Render.drawPerson(g, p, X(p.x), Y(p.y), O.S * ZF / 0.78, now);
     });
+    drawTalk(now);
     // hover label
     var hv = O.hits.filter(function (h) { return h.key === O.hover; })[0];
     if (hv) {
@@ -270,6 +271,59 @@
       g.fillStyle = 'rgba(9,14,20,0.95)'; rr(lx, ly, tw, 26, 6); g.fill(); g.strokeStyle = '#2a3a4b'; g.stroke();
       g.fillStyle = '#e3ebf5'; g.textBaseline = 'middle'; g.fillText(txt, lx + 9, ly + 13);
     }
+  }
+
+  // ---------- live mode: each desk is a washroom agent, the walking supervisor is the manager ----------
+  var STATE_COL = { ok: '#53c556', attention: '#ff6b6b', cleaning: '#fbb315', verifying: '#35c6f4' };
+  function wrap(text, maxW, lines) {
+    var words = String(text).split(' '), out = [''], g = O.g;
+    words.forEach(function (w) { var t = out[out.length - 1] ? out[out.length - 1] + ' ' + w : w; if (g.measureText(t).width > maxW && out[out.length - 1]) out.push(w); else out[out.length - 1] = t; });
+    if (out.length > lines) { out.length = lines; out[lines - 1] = out[lines - 1].replace(/\s*\S*$/, '') + ' …'; }
+    return out;
+  }
+  function bubble(x, yHead, tag, text, col, key, title) {
+    var g = O.g, fs = Math.max(10, Math.min(14, O.S * 0.2)), maxW = Math.max(120, O.S * 2.9);
+    font(fs, 400); var lines = wrap(text, maxW, 2);
+    font(fs, 700); var w = Math.max(g.measureText(tag).width, Math.max.apply(null, lines.map(function (l) { font(fs, 400); return g.measureText(l).width; }))) + 20;
+    var h = fs * 1.35 * (lines.length + 1) + 10, bx = Math.max(4, Math.min(O.w - w - 4, x - w / 2)), by = yHead - h - 12;
+    g.fillStyle = 'rgba(9,14,20,0.93)'; rr(bx, by, w, h, 7); g.fill();
+    g.strokeStyle = col; g.lineWidth = 1.5; g.stroke();
+    g.beginPath(); g.moveTo(x - 6, by + h); g.lineTo(x, by + h + 9); g.lineTo(x + 6, by + h); g.closePath(); g.fillStyle = col; g.fill();
+    g.textBaseline = 'middle'; g.textAlign = 'left';
+    font(fs, 700); g.fillStyle = col; g.fillText(tag, bx + 10, by + 5 + fs * 0.68);
+    font(fs, 400); g.fillStyle = '#e3ebf5';
+    lines.forEach(function (l, i) { g.fillText(l, bx + 10, by + 5 + fs * 0.68 + fs * 1.35 * (i + 1)); });
+    O.hits.push({ key: key, x: bx, y: by, w: w, h: h, title: title });
+  }
+  function drawTalk(now) {
+    var A = O.agents;
+    if (!A) return;
+    var seated = O.people.filter(function (p) { return p.seated; }), page = Math.floor(now / 8000);
+    seated.forEach(function (p, i) {
+      if (!A.list.length) return;
+      // more agents than desks: desks take turns (every 8 s)
+      var a = A.list[(i + seated.length * page) % A.list.length];
+      if (i >= A.list.length) return;
+      bubble(X(p.x), Y(p.y, 1.32), 'Agent ' + a.id + ' · ' + a.state.toUpperCase(), a.doing, STATE_COL[a.state] || '#93a4b8', 'url:/', 'Agent ' + a.id + ' · open the agents page');
+    });
+    // the walking supervisor is the manager; his reports to you are pinned on the board at the front
+    var sup = O.people.filter(function (p) { return p.role === 'sup'; })[0], g = O.g, fs = Math.max(10, Math.min(14, O.S * 0.2));
+    if (sup) {
+      font(fs, 700); var tw = g.measureText('Manager').width + 14, mx = X(sup.x) - tw / 2, my = Y(sup.y, sup.look.h + 0.15) - fs * 1.6;
+      g.fillStyle = '#c9a7ff'; rr(mx, my, tw, fs * 1.5, fs * 0.75); g.fill();
+      g.fillStyle = '#1a1030'; g.textBaseline = 'middle'; g.fillText('Manager', mx + 7, my + fs * 0.75);
+    }
+    var bx = X(10.6), bw = X(15.9) - bx, rows = (A.reports || []).slice(0, 4), lh = fs * 1.45, bh = lh * (rows.length + 1) + 12, by = Y(8.95) - bh;
+    g.fillStyle = 'rgba(9,14,20,0.94)'; rr(bx, by, bw, bh, 8); g.fill(); g.strokeStyle = '#c9a7ff'; g.lineWidth = 1.5; g.stroke();
+    font(fs, 700); g.fillStyle = '#c9a7ff'; g.textBaseline = 'middle'; g.fillText('Manager → you', bx + 10, by + 6 + lh / 2);
+    font(fs, 400);
+    if (!rows.length) { g.fillStyle = '#93a4b8'; g.fillText('All quiet. No reports yet.', bx + 10, by + 6 + lh * 1.5); }
+    rows.forEach(function (r, i) {
+      var t = new Date(r.t), line = (t.getHours() < 10 ? '0' : '') + t.getHours() + ':' + (t.getMinutes() < 10 ? '0' : '') + t.getMinutes() + '  ' + r.text;
+      g.fillStyle = r.kind === 'done' ? '#7ee08f' : r.kind === 'escalation' ? '#ff8a8a' : r.kind === 'health' ? '#ffd27a' : '#e3ebf5';
+      g.fillText(wrap(line, bw - 20, 1)[0], bx + 10, by + 6 + lh * (i + 1.5));
+    });
+    O.hits.push({ key: 'url:/', x: bx, y: by, w: bw, h: bh, title: 'Manager reports · open the agents page' });
   }
 
   function resize() {
@@ -291,9 +345,11 @@
       resize(); new ResizeObserver(resize).observe(cv);
       cv.addEventListener('mousemove', function (e) { var r = cv.getBoundingClientRect(); O.mx = e.clientX - r.left; O.my = e.clientY - r.top; O.hover = pick(O.mx, O.my); cv.style.cursor = O.hover ? 'pointer' : 'default'; });
       cv.addEventListener('mouseleave', function () { O.hover = null; });
-      cv.addEventListener('click', function (e) { var r = cv.getBoundingClientRect(), k = pick(e.clientX - r.left, e.clientY - r.top); if (k) onOpen(k); });
+      cv.addEventListener('click', function (e) { var r = cv.getBoundingClientRect(), k = pick(e.clientX - r.left, e.clientY - r.top); if (k && k.indexOf('url:') === 0) window.open(k.slice(4), 'washroom-agents'); else if (k) onOpen(k); });
     },
     frame: frame,
-    alert: function () { O.alertUntil = performance.now() + 6000; }
+    alert: function () { O.alertUntil = performance.now() + 6000; },
+    // live mode: agents = box agent statuses, report = latest manager report
+    setAgents: function (list, reports) { O.agents = { list: list, reports: reports }; }
   };
 })();

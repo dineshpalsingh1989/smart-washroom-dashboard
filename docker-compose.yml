@@ -1,0 +1,12 @@
+# Start the box:  docker compose up -d   → dashboard http://<box-ip>:8080, gateway MQTT to <box-ip>:1883
+services:
+  washroom:
+    build: .
+    restart: unless-stopped
+    ports: ["1883:1883", "8080:8080"]
+    volumes: ["./data:/data"]          # site.json (washrooms, sensors, cleaners) + washroom.db (all readings and reports)
+    environment:
+      MQTT_USER: ${MQTT_USER:-}        # set both to require a login from the gateway
+      MQTT_PASS: ${MQTT_PASS:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}   # set to protect the web page (user: admin)
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
