@@ -57,7 +57,7 @@
       up.decoded = dec;
       var st = this.dev[d.id], W = this.wr[d.wr.id], th = C.thresholds;
       st.last = dec; st.lastUp = up; st.lastSeen = up.t;
-      if (d.model === 'VS350') {
+      if (d.model === 'VS350' && dec.total_in != null) {
         // Daily counts from the device's running totals (uint16, wraps) so a lost uplink costs no counts.
         if (!W.base) W.base = { inn: (dec.total_in - dec.period_in + 65536) % 65536, out: (dec.total_out - dec.period_out + 65536) % 65536 };
         if (W.prevIn == null) { W.prevIn = W.base.inn; W.prevOut = W.base.out; }
@@ -70,13 +70,13 @@
         W.inSinceClean += dIn; W.lastVS = up.t;
         st.series.push([up.t, dec.period_in]);
         if (W.inSinceClean >= th.usageClean) this.raise(d.wr, 'USAGE', W.inSinceClean + ' visitors since last clean (VS350 · ' + d.id + ')', d);
-      } else if (d.model === 'GS301') {
-        W.nh3 = dec.nh3; W.h2s = dec.h2s; W.temp = dec.temperature; W.rh = dec.humidity;
-        W.nh3Series.push([up.t, dec.nh3, dec.h2s]);
+      } else if (d.model === 'GS301' && dec.nh3 != null) {
+        W.nh3 = dec.nh3; if (dec.h2s != null) W.h2s = dec.h2s; W.temp = dec.temperature; W.rh = dec.humidity;
+        W.nh3Series.push([up.t, dec.nh3, W.h2s]);
         st.series.push([up.t, dec.nh3]);
         if (dec.nh3 >= th.nh3) this.raise(d.wr, 'ODOUR', 'NH₃ ' + dec.nh3.toFixed(2) + ' ppm ≥ ' + th.nh3 + ' (GS301 · ' + d.id + ')', d);
         else if (dec.h2s >= th.h2s) this.raise(d.wr, 'ODOUR', 'H₂S ' + dec.h2s.toFixed(3) + ' ppm ≥ ' + th.h2s + ' (GS301 · ' + d.id + ')', d);
-      } else {
+      } else if (d.model === 'WS201' && dec.remaining != null) {
         W.tissue[d.id] = dec.remaining;
         st.series.push([up.t, dec.remaining]);
         if (dec.remaining < th.tissueLow) this.raise(d.wr, 'TISSUE', 'Cubicle ' + (d.cubIdx + 1) + ' at ' + dec.remaining + '% (WS201 · ' + d.id + ')', d);
@@ -423,7 +423,7 @@
              S.cleaners.filter(function (c) { return onLevel(c) && here(c); })[0] ||
              S.cleaners.filter(function (c) { return onLevel(c) && c.state === 'idle'; })[0];
     if (!cl) return false;
-    if (name) cl.name = name; // live mode: the figure takes the real cleaner's name
+    if (name && /^Cleaner L/.test(cl.name)) cl.name = name; // live mode: a stand-in figure takes the real cleaner's name
     o.cleaner = cl.name; o.tDispatched = S.t;
     if (cl.job && cl.job.w === o.wr) {
       var onSite = cl.state === 'work';

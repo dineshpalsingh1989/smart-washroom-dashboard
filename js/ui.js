@@ -63,8 +63,9 @@
       (Sim.S.levels.length > 1 ? Sim.S.levels.map(function (L) { return '<button role="tab" data-v="' + L.short + '" aria-selected="false">' + L.name + '</button>'; }).join('') : '');
     [].forEach.call($('views').children, function (b) { b.onclick = function () { setView(b.dataset.v); }; });
     if (Sim.S.levels.some(function (L) { return L.short === qs.get('view'); })) setView(qs.get('view'));
+    $('fWr').innerHTML = '<option value="">All</option>' + Sim.S.washrooms.map(function (w) { return '<option>' + w.id + '</option>'; }).join('');
     var nWr = Sim.S.washrooms.length, sub = document.querySelector('.brand .sub');
-    if (sub) sub.textContent = C.city + ' · ' + nWr + ' washroom' + (nWr === 1 ? '' : 's') + ' · ' + Sim.S.devices.length + ' Milesight sensors (GS301 · WS201 · VS350) · LoRaWAN AS923';
+    if (sub) sub.textContent = C.city + ' · ' + nWr + ' washroom' + (nWr === 1 ? '' : 's') + ' · ' + (Sim.S.live ? 'Milesight' : devs().length + ' Milesight sensors') + ' (GS301 · WS201 · VS350) · LoRaWAN AS923'; // live: the LIVE badge counts the installed sensors
     Office.init($('officeCv'), $('scene'), openScreen);
     setMode(qs.get('mode') === 'live' ? 'live' : 'data');
     if (SCREENS[qs.get('screen')]) openScreen(qs.get('screen'));
@@ -126,6 +127,7 @@
   // update a value and flash it when it changed, so live changes are visible
   function setHtml(el, v) { v = String(v); if (el.innerHTML === v) return; var first = !el.dataset.seen; el.innerHTML = v; el.dataset.seen = 1; if (first) return; el.classList.remove('chg'); void el.offsetWidth; el.classList.add('chg'); }
 
+  function devs() { return Sim.S.devices.filter(function (d) { return !Sim.S.live || d.mapped; }); }
   function todayOrders() { var mid = Sim.mytMidnight(Sim.S.t); return Pf.orders.filter(function (o) { return o.tCreated >= mid; }); }
 
   function updateUi() {
@@ -135,9 +137,9 @@
     $('date').textContent = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) + ' · MYT (UTC+8)';
     $('gw').textContent = C.gateway.id + ' online · ' + Pf.upTimes.length + ' uplinks/min';
     var W = S.washrooms.map(function (w) { return Pf.wr[w.id]; });
-    var tin = 0, m = 0, f = 0, inside = [], hr = 0, prevHr = 0;
-    W.forEach(function (x) { tin += x.todayIn; if (x.w.gender === 'M') m += x.todayIn; else f += x.todayIn; inside.push(Math.max(0, x.todayIn - x.todayOut)); hr += x.hourIn[T.h]; prevHr += x.hourIn[(T.h + 23) % 24]; });
-    setKpi('visitors', num(tin), 'Male ' + num(m) + ' · Female ' + num(f));
+    var tin = 0, m = 0, f = 0, u = 0, inside = [], hr = 0, prevHr = 0;
+    W.forEach(function (x) { tin += x.todayIn; if (x.w.gender === 'M') m += x.todayIn; else if (x.w.gender === 'U') u += x.todayIn; else f += x.todayIn; inside.push(Math.max(0, x.todayIn - x.todayOut)); hr += x.hourIn[T.h]; prevHr += x.hourIn[(T.h + 23) % 24]; });
+    setKpi('visitors', num(tin), 'Male ' + num(m) + ' · Female ' + num(f) + (u ? ' · Unisex ' + num(u) : ''));
     setKpi('inside', inside.reduce(function (a, b) { return a + b; }, 0), S.washrooms.map(function (w, i) { return w.id + ' ' + inside[i]; }).join(' · '));
     setKpi('hour', num(hr), pad(T.h) + ':00 – now · last hour ' + num(prevHr));
     var worst = W.filter(function (x) { return x.nh3 != null; }).sort(function (a, b) { return b.nh3 - a.nh3; })[0];
@@ -148,14 +150,14 @@
     }
     var low = 0, lowest = null;
     W.forEach(function (x) { Object.keys(x.tissue).forEach(function (k) { var v = x.tissue[k]; if (v < th.tissueLow) low++; if (!lowest || v < lowest.v) lowest = { v: v, w: x.w.id, d: k }; }); });
-    setKpi('tissue', low + '<small>/ 16</small>', lowest ? 'Lowest ' + lowest.v + '% · ' + lowest.w + ' · ' + lowest.d : '&nbsp;');
+    setKpi('tissue', low + '<small>/ ' + devs().filter(function (dv) { return dv.model === 'WS201'; }).length + '</small>', lowest ? 'Lowest ' + lowest.v + '% · ' + lowest.w + ' · ' + lowest.d : '&nbsp;');
     var tod = todayOrders(), open = Pf.orders.filter(function (o) { return o.status !== 'Resolved'; });
     setKpi('wo', open.length, open.filter(function (o) { return o.status === 'Open'; }).length + ' unassigned · ' + tod.filter(function (o) { return o.status === 'Resolved'; }).length + ' resolved today');
     var rs = tod.filter(function (o) { return o.tOnSite; });
     setKpi('resp', rs.length ? dur(rs.reduce(function (a, o) { return a + o.tOnSite - o.tCreated; }, 0) / rs.length) : '–', 'alert → cleaner on site · ' + rs.length + ' jobs');
-    var online = S.devices.filter(function (dv) { return S.t - Pf.dev[dv.id].lastSeen < dv.interval * 2500; }).length;
+    var online = devs().filter(function (dv) { return S.t - Pf.dev[dv.id].lastSeen < dv.interval * 2500; }).length;
     var rssi = S.devices.map(function (dv) { var u = Pf.dev[dv.id].lastUp; return u ? u.rssi : null; }).filter(function (x) { return x != null; });
-    setKpi('online', online + '<small>/ 24</small>', 'avg RSSI ' + Math.round(rssi.reduce(function (a, b) { return a + b; }, 0) / (rssi.length || 1)) + ' dBm · ' + Pf.upTimes.length + '/min');
+    setKpi('online', online + '<small>/ ' + devs().length + '</small>', 'avg RSSI ' + Math.round(rssi.reduce(function (a, b) { return a + b; }, 0) / (rssi.length || 1)) + ' dBm · ' + Pf.upTimes.length + '/min');
     updateCards();
     if (wrOpen) fillWr();
   }
@@ -185,7 +187,7 @@
       var W = Pf.wr[w.id], el = document.querySelector('.wr[data-wr="' + w.id + '"]'), q = function (k) { return el.querySelector('[data-k="' + k + '"]'); };
       setHtml(q('in'), Math.max(0, W.todayIn - W.todayOut));
       setHtml(q('io'), num(W.todayIn) + ' / ' + num(W.todayOut));
-      setHtml(q('air'), W.nh3 == null ? '–' : W.nh3.toFixed(2) + ' · ' + W.h2s.toFixed(3) + ' ppm');
+      setHtml(q('air'), W.nh3 == null ? '–' : W.nh3.toFixed(2) + ' · ' + (W.h2s == null ? '–' : W.h2s.toFixed(3)) + ' ppm');
       setHtml(q('th'), W.temp == null ? '–' : W.temp.toFixed(1) + ' °C · ' + W.rh + ' %');
       var low = false;
       w.devices.forEach(function (d) {
@@ -246,7 +248,7 @@
     wr: ['Washroom status', 'Click a washroom for every live value', ['#cards', '#kpis']],
     foot: ['Footfall today', 'VS350 people IN per hour, male vs female', ['section.foot']],
     nh3: ['Odour · NH₃ today', 'GS301 ammonia per washroom with the alert threshold', ['section.nh3']],
-    net: ['LoRaWAN uplinks', 'Live frames from all 24 sensors via ' + C.gateway.id, ['section.net']],
+    net: ['LoRaWAN uplinks', 'Live frames from every sensor via ' + C.gateway.id, ['section.net']],
     wo: ['Alerts & work orders', 'Raised by sensor thresholds, handled by the cleaning team', ['section.orders']],
     live: ['Live floor · digital twin', 'Tap a washroom for its live values, or a sensor for its payload', ['section.scene']]
   };
@@ -465,10 +467,10 @@
     if (W < 50 || H < 50) return;
     var T = Sim.tod(Sim.S.t), hours = []; for (var h = C.mallOpen; h <= C.mallClose; h++) hours.push(h);
     var data = hours.map(function (h) {
-      var m = 0, f = 0; Sim.S.washrooms.forEach(function (w) { var v = Pf.wr[w.id].hourIn[h]; if (w.gender === 'M') m += v; else f += v; });
-      return { h: h, m: m, f: f, now: h === T.h };
+      var m = 0, f = 0, u = 0; Sim.S.washrooms.forEach(function (w) { var v = Pf.wr[w.id].hourIn[h]; if (w.gender === 'M') m += v; else if (w.gender === 'U') u += v; else f += v; });
+      return { h: h, m: m, f: f, u: u, now: h === T.h };
     });
-    if (tableMode.foot) { box.innerHTML = '<div class="tblwrap"><table class="dt"><thead><tr><th>Hour</th><th>Male IN</th><th>Female IN</th><th>Total</th></tr></thead><tbody>' + data.map(function (r) { return '<tr><td>' + pad(r.h) + ':00</td><td>' + r.m + '</td><td>' + r.f + '</td><td>' + (r.m + r.f) + '</td></tr>'; }).join('') + '</tbody></table></div>'; return; }
+    if (tableMode.foot) { box.innerHTML = '<div class="tblwrap"><table class="dt"><thead><tr><th>Hour</th><th>Male IN</th><th>Female IN</th><th>Total</th></tr></thead><tbody>' + data.map(function (r) { return '<tr><td>' + pad(r.h) + ':00</td><td>' + r.m + '</td><td>' + r.f + '</td><td>' + (r.m + r.f + r.u) + '</td></tr>'; }).join('') + '</tbody></table></div>'; return; }
     var ml = 34, mb = 20, mt = 8, pw = W - ml - 4, phh = H - mb - mt;
     var max = niceMax(Math.max(10, Math.max.apply(null, data.map(function (r) { return Math.max(r.m, r.f); }))));
     var gw = pw / data.length, bw = Math.max(3, Math.min(18, (gw - 8) / 2));
@@ -540,7 +542,7 @@
   // ---------- work orders ----------
   function orderMeta(o) {
     var parts = ['Raised ' + hm(o.tCreated)];
-    if (o.cleaner) parts.push(o.cleaner);
+    if (o.cleaner) parts.push(esc(o.cleaner));
     if (o.tOnSite) parts.push('on site in ' + dur(o.tOnSite - o.tCreated));
     else if (o.status === 'Open') parts.push('waiting ' + dur(Sim.S.t - o.tCreated));
     if (o.tResolved) parts.push('resolved in ' + dur(o.tResolved - o.tCreated));
@@ -556,7 +558,7 @@
   }
   function refreshOrderTimes() {
     [].forEach.call($('wol').querySelectorAll('.wo'), function (el) {
-      var o = Pf.orders.filter(function (x) { return x.id === el.dataset.id; })[0]; if (o) el.querySelector('.m').textContent = orderMeta(o);
+      var o = Pf.orders.filter(function (x) { return x.id === el.dataset.id; })[0]; if (o) el.querySelector('.m').innerHTML = orderMeta(o);
     });
   }
 
@@ -569,7 +571,7 @@
     setTimeout(function () { el.remove(); }, 6500);
   }
   function toast(o) { pushToast(o.type, TYPE[o.type][0] + ' — ' + o.wr.id + ' (' + o.wr.sign.toLowerCase().replace(/\b\w/g, function (c) { return c.toUpperCase(); }) + ')', esc(o.detail) + ' · ' + o.id); }
-  function toastResolved(o) { pushToast('ok', 'Resolved — ' + o.wr.id, TYPE[o.type][0] + ' handled by ' + o.cleaner + ' in ' + dur(o.tResolved - o.tCreated)); }
+  function toastResolved(o) { pushToast('ok', 'Resolved — ' + o.wr.id, TYPE[o.type][0] + ' handled by ' + esc(o.cleaner || '–') + ' in ' + dur(o.tResolved - o.tCreated)); }
 
   // live mode waits for the box's floor plan (window.liveSetup, js/live.js)
   setTimeout(function () { (window.liveSetup || Promise.resolve()).then(function () { try { boot(); } catch (e) { diag.errors.push('boot: ' + e.message + ' ' + (e.stack || '').split('\n')[1]); writeDiag(); throw e; } }); }, 30);

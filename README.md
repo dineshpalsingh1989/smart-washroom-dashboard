@@ -1,4 +1,4 @@
-# Smart Washroom Dashboard (Milesight LoRaWAN) · v1.0
+# Smart Washroom Dashboard (Milesight LoRaWAN) · v1.1
 
 A live, animated smart-washroom system for a shopping mall, built on Milesight sensors over LoRaWAN:
 **VS350** people counters, **GS301** odour detectors (NH₃ / H₂S) and **WS201** tissue fill-level sensors.
@@ -24,10 +24,12 @@ It comes in two forms:
 ### A cleaning job, start to finish
 
 1. **The agent notices a problem.** For example: "NH₃ 5.4 ppm, over the 5 ppm limit". It also spots problems coming, such as "odour rising, will pass the limit in ~10 min" or "Cubicle 2 roll runs out in ~30 min".
-2. **The manager sends the least busy cleaner** who covers that toilet. If nobody accepts within 10 minutes, it **escalates** to the next cleaner.
+2. **The manager sends the least busy cleaner** who covers that toilet. If nobody accepts within 10 minutes, it **escalates** to the next cleaner. When everyone has been asked, it tells you once that the job **needs a supervisor**.
 3. **The cleaner accepts on their phone.** On the Live floor, their figure pushes the cart over, puts out the wet-floor sign, mops and refills the rolls.
 4. **The cleaner presses Done, and the agent checks the sensors.** It does not just trust the button. It waits for fresh readings: air back under the limit, rolls refilled.
 5. **The job closes only when the sensors confirm it.** If the air is still bad, the job goes back to the cleaner. When it is verified, the manager reports to you, for example: "verified clean, response 3 min, cleaning 12 min, by Kumar".
+
+The manager (you) can also **close a job by hand** on the agents page, for example when a sensor is broken and can never confirm it.
 
 The agents also watch the sensors themselves. They report a sensor that goes silent, has a low battery or a weak radio signal, and report again when it is fixed.
 
@@ -97,10 +99,11 @@ npm run demo -- --assign=M1,F1,M2
 | `ADMIN_PASSWORD` | The web pages ask for a login (user `admin`) |
 | `TELEGRAM_BOT_TOKEN` | Cleaners with a Telegram chat ID get job messages |
 | `MQTT_PORT`, `HTTP_PORT`, `DATA_DIR` | Ports (default 1883 / 8080) and data folder |
+| `KEEP_DAYS` | How long readings and reports are kept (default 90 days; jobs are kept for good) |
 
 Alert limits, the escalation time (10 min) and each sensor model's report interval are in `data/site.json`. **Set the intervals to match your devices**, because the agents use them to tell when a sensor has gone silent.
 
-> Set `MQTT_USER`/`MQTT_PASS` and `ADMIN_PASSWORD` before connecting the box to a shared network. Without them, anyone on that network can send data or change the setup.
+> Set `MQTT_USER`/`MQTT_PASS` and `ADMIN_PASSWORD` before connecting the box to a shared network. Without them, anyone on that network can send data or change the setup. The box warns about this when it starts and on the agents page.
 
 ## The online demo (simulation)
 

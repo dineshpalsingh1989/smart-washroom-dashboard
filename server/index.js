@@ -1,7 +1,7 @@
 /* Plug-and-play washroom box: built-in MQTT broker (port 1883) + agents + manager + web dashboard (port 8080).
  * Point the Milesight gateway's MQTT uplink at this box. New sensors appear under "New devices"; assign them in the page.
  * Env: MQTT_PORT, HTTP_PORT, DATA_DIR, MQTT_USER/MQTT_PASS (gateway login), ADMIN_PASSWORD (web login, user "admin"),
- *      TELEGRAM_BOT_TOKEN (cleaners get messages when their Telegram chat id is set). */
+ *      TELEGRAM_BOT_TOKEN (cleaners get messages when their Telegram chat id is set), KEEP_DAYS (history kept, default 90). */
 import { createServer as tcp } from 'node:net';
 import { createServer as http } from 'node:http';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
@@ -30,6 +30,8 @@ const DEFAULT_SITE = {
   sensors: {} // devEUI -> { model, washroom, position }
 };
 
+const num = v => (v === null || v === undefined || v === '' || !isFinite(+v) ? null : +v);
+
 // Pull devEUI, payload and radio info out of a gateway/network-server uplink (Milesight UG6x, ChirpStack v3/v4, TTN v3).
 export function parseUplink(msg) {
   const um = msg.uplink_message || {};
@@ -39,7 +41,7 @@ export function parseUplink(msg) {
   const sf = tx.modulation?.lora?.spreadingFactor ?? tx.loRaModulationInfo?.spreadingFactor ?? tx.data_rate?.lora?.spreading_factor ?? null;
   const hz = +tx.frequency || null;
   if (!/^[0-9A-F]{16}$/.test(eui) || typeof b64 !== 'string' || !b64) return null;
-  return { eui, bytes: [...Buffer.from(b64, 'base64')], fPort: msg.fPort ?? um.f_port, fCnt: msg.fCnt ?? um.f_cnt, rssi: rx.rssi, snr: rx.loRaSNR ?? rx.snr, sf, freq: hz && hz / 1e6 };
+  return { eui, bytes: [...Buffer.from(b64, 'base64')], fPort: num(msg.fPort ?? um.f_port), rssi: num(rx.rssi), snr: num(rx.loRaSNR ?? rx.snr), sf: num(sf), freq: hz && hz / 1e6, fCnt: num(msg.fCnt ?? um.f_cnt) };
 }
 
 // Guess the model from which channels the payload carries (the admin confirms when assigning).
@@ -51,7 +53,9 @@ export function guessModel(b) {
 export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(ROOT, 'data'), env = process.env, now = Date.now } = {}) {
   mkdirSync(dataDir, { recursive: true });
   const sitePath = join(dataDir, 'site.json');
-  const site = existsSync(sitePath) ? { ...DEFAULT_SITE, ...JSON.parse(readFileSync(sitePath, 'utf8')) } : structuredClone(DEFAULT_SITE);
+  const saved = existsSync(sitePath) ? JSON.parse(readFileSync(sitePath, 'utf8')) : {};
+  const site = { ...structuredClone(DEFAULT_SITE), ...saved,
+    thresholds: { ...DEFAULT_SITE.thresholds, ...saved.thresholds }, intervals: { ...DEFAULT_SITE.intervals, ...saved.intervals } };
   const saveSite = () => writeFileSync(sitePath, JSON.stringify(site, null, 2));
   saveSite();
 
@@ -82,7 +86,9 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
     if (u.fPort != null && u.fPort !== MS.FPORT) return; // other ports carry device config replies, not readings
     if (!s) {
       const d = discovered[u.eui] ||= { first: t, count: 0 };
-      Object.assign(d, { last: t, hex, guess: guessModel(u.bytes) || d.guess || null, rssi: u.rssi ?? null }); d.count++;
+      Object.assign(d, { last: t, hex, guess: guessModel(u.bytes) || d.guess || null, rssi: u.rssi }); d.count++;
+      const old = Object.keys(discovered).sort((a, b) => discovered[b].last - discovered[a].last);
+      old.forEach((k, i) => { if (i >= 50 || t - discovered[k].last > 7 * 86400e3) delete discovered[k]; });
       kv.set('discovered', discovered);
       mgr.storeUplink(t, u.eui, null, null, u, hex, null);
       return;
@@ -103,8 +109,11 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
   const mqtt = tcp(broker.handle);
   await new Promise(res => mqtt.listen(mqttPort, res));
 
+  const keepDays = +env.KEEP_DAYS || 90;
+  let pruned = 0;
   const timer = setInterval(() => {
     const t = now();
+    if (t - pruned > 86400e3) { pruned = t; mgr.prune(t, keepDays); }
     mgr.tick(t);
     for (const a of Object.values(mgr.agents)) { a.tick(t); kv.set('agent:' + a.wr.id, a.snapshot()); }
   }, 15e3);
@@ -112,7 +121,7 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
   // ---------------- web: dashboard files + API ----------------
   const state = () => {
     const t = now();
-    return { now: t, site: { washrooms: site.washrooms, cleaners: site.cleaners.map(c => ({ name: c.name, telegram: !!c.telegram })), thresholds: site.thresholds, intervals: site.intervals, sensors: site.sensors },
+    return { now: t, open: !env.ADMIN_PASSWORD, site: { washrooms: site.washrooms, cleaners: site.cleaners.map(c => ({ name: c.name, telegram: !!c.telegram })), thresholds: site.thresholds, intervals: site.intervals, sensors: site.sensors },
       agents: site.washrooms.map(w => mgr.agents[w.id].status()), manager: { summary: mgr.summary(t), reports: mgr.reports.slice(0, 80) },
       tasks: mgr.tasks.slice(0, 60), discovered };
   };
@@ -121,7 +130,10 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
   const routes = {
     'GET /api/state': () => state(),
     // Readings of assigned sensors after `since` (ms), oldest first. The animated floor replays these.
-    'GET /api/uplinks': (b, q) => ({ rows: db.prepare('SELECT t, eui, model, wr, fcnt, rssi, snr, sf, freq, hex FROM uplinks WHERE t > ? AND model IS NOT NULL ORDER BY t LIMIT 2000').all(+q.get('since') || 0) }),
+    // Paged by row id (after=<last id>) so readings with the same timestamp are never skipped; since=<ms> for the first page.
+    'GET /api/uplinks': (b, q) => ({ rows: q.has('after')
+      ? db.prepare('SELECT rowid AS id, t, eui, model, wr, fcnt, rssi, snr, sf, freq, hex FROM uplinks WHERE rowid > ? AND model IS NOT NULL ORDER BY rowid LIMIT 2000').all(+q.get('after') || 0)
+      : db.prepare('SELECT rowid AS id, t, eui, model, wr, fcnt, rssi, snr, sf, freq, hex FROM uplinks WHERE t > ? AND model IS NOT NULL ORDER BY rowid LIMIT 2000').all(+q.get('since') || 0) }),
     'POST /api/assign': (b) => {
       const eui = String(b.eui || '').toUpperCase();
       if (!/^[0-9A-F]{16}$/.test(eui)) return fail('DevEUI must be 16 hex characters');
@@ -133,19 +145,25 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
       return { ok: true };
     },
     'POST /api/unassign': (b) => {
-      const s = site.sensors[b.eui];
+      const eui = String(b.eui || '').toUpperCase(), s = site.sensors[eui];
       if (!s) return fail('not assigned');
-      delete site.sensors[b.eui]; saveSite(); syncAgents();
-      mgr.report(s.washroom, 'setup', `${s.model} ${b.eui} removed from agent ${s.washroom}.`, now());
+      delete site.sensors[eui]; saveSite(); syncAgents();
+      mgr.report(s.washroom, 'setup', `${s.model} ${eui} removed from agent ${s.washroom}.`, now());
       return { ok: true };
     },
     'POST /api/washroom': (b) => {
       const id = String(b.id || '').trim().slice(0, 12);
       if (!/^[A-Za-z0-9_-]+$/.test(id)) return fail('ID: letters, numbers, - or _');
       const names = site.cleaners.map(c => c.name), w = site.washrooms.find(x => x.id === id);
-      const v = { id, name: String(b.name || id).slice(0, 40), gender: b.gender === 'F' ? 'F' : b.gender === 'U' ? 'U' : 'M', level: +b.level || 1,
+      const same = site.washrooms.find(x => x.id.toLowerCase() === id.toLowerCase());
+      if (b.add && same) return fail(`washroom ${same.id} already exists`);
+      if (!w && same) return fail(`washroom ${same.id} already exists`);
+      const level = +b.level;
+      if (!Number.isInteger(level) || level < -5 || level > 200) return fail('level must be a whole number (0 = ground floor)');
+      const v = { id, name: String(b.name || id).slice(0, 40), gender: b.gender === 'F' ? 'F' : b.gender === 'U' ? 'U' : 'M', level,
         cleaners: (Array.isArray(b.cleaners) ? b.cleaners : []).filter(n => names.includes(n)) };
       if (w) Object.assign(w, v); else site.washrooms.push(v);
+      mgr.tasks.forEach(x => { if (x.wr === id) x.wrName = v.name; }); // open jobs show the new name
       saveSite(); syncAgents();
       return { ok: true };
     },
@@ -158,9 +176,13 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
     'POST /api/cleaner': (b) => {
       const name = String(b.name || '').trim().slice(0, 40);
       if (!name) return fail('name required');
-      const c = site.cleaners.find(x => x.name === name), tg = String(b.telegram || '').replace(/[^0-9-]/g, '').slice(0, 20);
-      if (b.remove) { site.cleaners = site.cleaners.filter(x => x.name !== name); site.washrooms.forEach(w => { w.cleaners = w.cleaners.filter(n => n !== name); }); }
-      else if (c) c.telegram = tg; else site.cleaners.push({ name, telegram: tg });
+      const c = site.cleaners.find(x => x.name.toLowerCase() === name.toLowerCase()), tg = String(b.telegram || '').replace(/[^0-9-]/g, '').slice(0, 20);
+      if (b.remove) {
+        if (!c) return fail('no such cleaner');
+        site.cleaners = site.cleaners.filter(x => x !== c); site.washrooms.forEach(w => { w.cleaners = w.cleaners.filter(n => n !== c.name); });
+        mgr.cleanerRemoved(c.name, now());
+      } else if (c) { if (tg) c.telegram = tg; } // a blank Telegram field keeps the existing link
+      else site.cleaners.push({ name, telegram: tg });
       saveSite();
       return { ok: true };
     },
@@ -174,20 +196,27 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
       const [, b64 = ''] = (req.headers.authorization || '').split(' ');
       if (Buffer.from(b64, 'base64').toString() !== 'admin:' + env.ADMIN_PASSWORD) { res.writeHead(401, { 'www-authenticate': 'Basic realm="washroom"' }); return res.end(); }
     }
-    const path = new URL(req.url, 'http://x').pathname, route = routes[`${req.method} ${path}`];
+    const url = new URL(req.url, 'http://x'), path = url.pathname, route = routes[`${req.method} ${path}`];
     if (route) {
+      // Changes need a JSON body: a web page on another site cannot send one without the browser asking first, so it cannot change the setup.
+      if (req.method === 'POST' && !/^application\/json\b/.test(req.headers['content-type'] || '')) return send(415, JSON.stringify(fail('send JSON')));
       let body = '';
       req.on('data', c => { body += c; if (body.length > 1e5) req.destroy(); });
       req.on('end', () => {
-        let b = {};
+        let b;
         try { b = body ? JSON.parse(body) : {}; } catch { return send(400, JSON.stringify(fail('bad JSON'))); }
-        const out = route(b, new URL(req.url, 'http://x').searchParams);
-        send(out.error ? 400 : 200, JSON.stringify(out));
+        if (!b || typeof b !== 'object' || Array.isArray(b)) return send(400, JSON.stringify(fail('bad request')));
+        try {
+          const out = route(b, url.searchParams);
+          send(out.error ? 400 : 200, JSON.stringify(out));
+        } catch (e) { console.error('api:', e); send(500, JSON.stringify(fail('server error'))); }
       });
       return;
     }
     if (req.method !== 'GET') return send(404, '{}');
-    const file = normalize(join(ROOT, path === '/' ? 'ops.html' : decodeURIComponent(path)));
+    let rel;
+    try { rel = decodeURIComponent(path); } catch { return send(400, 'bad path', 'text/plain'); }
+    const file = normalize(join(ROOT, path === '/' ? 'ops.html' : rel));
     const ok = file.startsWith(ROOT) && /^(ops\.html|index\.html|js[\\/].+|assets[\\/].+|docs[\\/].+)$/.test(file.slice(ROOT.length + 1));
     if (!ok || !existsSync(file)) return send(404, 'not found', 'text/plain');
     send(200, readFileSync(file), TYPES[extname(file)] || 'application/octet-stream');
@@ -195,11 +224,15 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
   await new Promise(res => web.listen(httpPort, res));
 
   return { mgr, site, broker, mqttPort: mqtt.address().port, httpPort: web.address().port,
-    close: async () => { clearInterval(timer); web.close(); mqtt.close(); await new Promise(r => broker.close(r)); db.close(); } };
+    close: async () => { clearInterval(timer); for (const a of Object.values(mgr.agents)) kv.set('agent:' + a.wr.id, a.snapshot()); web.close(); mqtt.close(); await new Promise(r => broker.close(r)); db.close(); } };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const e = process.env;
   const s = await start({ mqttPort: +e.MQTT_PORT || 1883, httpPort: +e.HTTP_PORT || 8080, dataDir: e.DATA_DIR || undefined });
   console.log(`MQTT broker on :${s.mqttPort}  ·  dashboard on http://localhost:${s.httpPort}`);
+  if (!e.MQTT_USER) console.warn('WARNING: MQTT_USER/MQTT_PASS not set: anyone on this network can send sensor data to the box.');
+  if (!e.ADMIN_PASSWORD) console.warn('WARNING: ADMIN_PASSWORD not set: anyone on this network can open the pages and change the setup.');
+  // docker stop / Ctrl+C: save and close cleanly
+  for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => s.close().finally(() => process.exit(0)));
 }

@@ -10,7 +10,7 @@
   if (!new URLSearchParams(location.search).has('live')) return;
   var Sim = window.Sim, Pf = Sim.Platform, S = Sim.S;
   var STATUS = { assigned: 'Open', accepted: 'Dispatched', cleaning: 'In progress', done: 'In progress', verified: 'Resolved' };
-  var since = 0, first = true, prevVs = {}, byEui = {}, ordersById = {};
+  var since = 0, lastId = null, first = true, prevVs = {}, byEui = {}, ordersById = {};
 
   // The box decides alerts and statuses; the page only mirrors them.
   var update = Pf.update.bind(Pf);
@@ -23,6 +23,7 @@
   var siteSig = null;
   function sig(site) { return JSON.stringify(site.washrooms.map(function (w) { return [w.id, w.gender, w.level, w.cleaners]; }).concat(site.cleaners.map(function (c) { return c.name; }))); }
   function applySite(site) {
+    siteSig = sig(site);
     if (!site.washrooms.length) return; // nothing set up yet: keep the demo floor
     var byLevel = {};
     site.washrooms.forEach(function (w) { (byLevel[w.level] = byLevel[w.level] || []).push({ id: w.id, gender: w.gender }); });
@@ -37,7 +38,6 @@
     });
     nos.forEach(function (n, idx) { if (!per[idx]) list.push(['Cleaner L' + n, idx, 'F']); });
     World.CONFIG.cleaners = list;
-    siteSig = sig(site);
   }
   window.liveSetup = get('/api/state').then(function (st) { applySite(st.site); }).catch(function () {});
 
@@ -45,6 +45,7 @@
   function mapSensors(sensors) {
     byEui = {};
     var used = {};
+    S.devices.forEach(function (d) { d.mapped = false; }); // only devices with a real sensor count as installed
     Object.keys(sensors).sort().forEach(function (eui) {
       var s = sensors[eui], w = S.washrooms.filter(function (x) { return x.id === s.washroom; })[0];
       if (!w) return; // washroom not on the drawn floor plan: it still works on the agents page
@@ -52,7 +53,7 @@
       var n = /(\d+)/.exec(s.position || ''), want = s.model === 'WS201' && n ? free.filter(function (d) { return d.cubIdx === +n[1] - 1; })[0] : null;
       var d = want || free[0];
       if (!d) return;
-      used[d.id] = true; d.devEUI = eui; byEui[eui] = d;
+      used[d.id] = true; d.devEUI = eui; d.mapped = true; byEui[eui] = d;
     });
   }
 
@@ -69,10 +70,12 @@
     if (d.model === 'VS350' && dec.total_in != null) {
       var p = prevVs[row.eui], n = p == null ? 0 : (dec.total_in - p + 65536) % 65536;
       prevVs[row.eui] = dec.total_in;
-      if (!first && n > 0 && n < 50) for (var i = 0; i < n; i++) setTimeout(Sim.spawnVisitor, i * 1500 + Math.random() * 1000, d.wr);
+      if (!first && !document.hidden && n > 0 && n < 50) for (var i = 0; i < n; i++) setTimeout(spawn, i * 1500 + Math.random() * 1000, d.wr);
     }
     if (!first) S.pulses.push({ dev: d, t0: performance.now() });
   }
+
+  function spawn(w) { if (!document.hidden && w.queueList.length < 6) Sim.spawnVisitor(w); } // long queue: people go elsewhere
 
   function syncTask(t) {
     var w = S.washrooms.filter(function (x) { return x.id === t.wr; })[0];
@@ -90,20 +93,25 @@
     o.tDispatched = t.tAccepted || 0; o.tOnSite = t.tStart || 0; o.tResolved = t.tVerified || 0;
     // Walk the cleaner over once the real cleaner accepts; again if the agent sends the job back.
     if (t.status === 'assigned') o.sent = false;
-    if ((t.status === 'accepted' || t.status === 'cleaning') && !o.sent) o.sent = Sim.sendCleaner(o, t.cleaner);
+    if (/^(accepted|cleaning|done)$/.test(t.status) && !o.sent) o.sent = Sim.sendCleaner(o, t.cleaner);
     o.cleaner = t.cleaner;
     if (o.status !== status) update(o, status);
   }
 
   function poll() {
-    return Promise.all([get('/api/state'), get('/api/uplinks?since=' + since)]).then(function (r) {
+    return Promise.all([get('/api/state'), get(lastId == null ? '/api/uplinks?since=' + since : '/api/uplinks?after=' + lastId)]).then(function (r) {
       var st = r[0], rows = r[1].rows;
-      if (siteSig && sig(st.site) !== siteSig) return location.reload(); // washrooms or cleaners changed in setup
+      if (sig(st.site) !== siteSig) return location.reload(); // washrooms or cleaners changed in setup, or the box was offline at load
       mapSensors(st.site.sensors);
-      if (Math.abs(S.t - Date.now()) > 3000) S.t = Date.now(); // stay on the wall clock (tab in background, slow frames)
-      rows.forEach(function (row) { ingest(row); since = Math.max(since, row.t); });
+      if (Math.abs(S.t - st.now) > 3000) S.t = st.now; // follow the box's clock (tab in background, slow frames, a screen with the wrong time)
+      rows.forEach(function (row) { ingest(row); lastId = row.id; });
       st.tasks.slice().reverse().forEach(syncTask);
-      first = rows.length >= 2000; // still catching up on today's history
+      // a screen left on for weeks keeps only the newest 120 jobs
+      Pf.orders.sort(function (a, b) { return b.tCreated - a.tCreated; });
+      if (Pf.orders.length > 120) Pf.orders.length = 120;
+      var keep = {}; Pf.orders.forEach(function (o) { keep[o.id] = 1; });
+      Object.keys(ordersById).forEach(function (id) { if (!keep[id]) delete ordersById[id]; });
+      first = rows.length >= 2000; // still catching up on today's history (or on a box outage)
       setBadge('LIVE · ' + Object.keys(byEui).length + ' SENSORS', true);
       if (window.Office && Office.setAgents) Office.setAgents(st.agents, st.manager.reports);
     }).catch(function () { setBadge('BOX OFFLINE', false); });

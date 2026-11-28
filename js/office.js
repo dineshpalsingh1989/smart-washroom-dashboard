@@ -109,7 +109,7 @@
     },
     foot: function (x, y, w, h) {
       var g = O.g, hrs = [], max = 10;
-      for (var hh = C.mallOpen; hh <= C.mallClose; hh++) { var m = 0, f = 0; wrs().forEach(function (r) { if (r.w.gender === 'M') m += r.hourIn[hh]; else f += r.hourIn[hh]; }); hrs.push([m, f]); max = Math.max(max, m, f); }
+      for (var hh = C.mallOpen; hh <= C.mallClose; hh++) { var m = 0, f = 0; wrs().forEach(function (r) { if (r.w.gender === 'M') m += r.hourIn[hh]; else if (r.w.gender === 'F') f += r.hourIn[hh]; }); hrs.push([m, f]); max = Math.max(max, m, f); }
       var gw = w / hrs.length, bw = Math.max(1, gw / 2 - 2);
       hrs.forEach(function (v, i) {
         var bx = x + i * gw + 1;
@@ -131,9 +131,10 @@
       var g = O.g, W = wrs(), th = C.thresholds, open = Pf.orders.filter(function (o) { return o.status !== 'Resolved'; }).length;
       var inside = 0, vis = 0, worst = 0, low = 0;
       W.forEach(function (r) { vis += r.todayIn; inside += Math.max(0, r.todayIn - r.todayOut); worst = Math.max(worst, r.nh3 || 0); Object.keys(r.tissue).forEach(function (k) { if (r.tissue[k] < th.tissueLow) low++; }); });
-      var online = Sim.S.devices.filter(function (d) { return Sim.S.t - Pf.dev[d.id].lastSeen < d.interval * 2500; }).length;
+      var devs = Sim.S.devices.filter(function (d) { return !Sim.S.live || d.mapped; });
+      var online = devs.filter(function (d) { return Sim.S.t - Pf.dev[d.id].lastSeen < d.interval * 2500; }).length;
       var items = [['VISITORS TODAY', vis.toLocaleString('en-MY'), '#e3ebf5'], ['INSIDE NOW', inside, '#e3ebf5'], ['WORST NH₃ ppm', worst.toFixed(2), worst >= th.nh3 ? '#ff6b6b' : worst >= th.nh3 * 0.75 ? '#fbb315' : '#53c556'],
-        ['TISSUE < ' + th.tissueLow + '%', low + '/16', low ? '#fbb315' : '#53c556'], ['OPEN ORDERS', open, open ? '#ffd27a' : '#53c556'], ['SENSORS ONLINE', online + '/24', '#53c556'], ['UPLINKS/MIN', Pf.upTimes.length, '#7fdcff']];
+        ['TISSUE < ' + th.tissueLow + '%', low + '/' + devs.filter(function (d) { return d.model === 'WS201'; }).length, low ? '#fbb315' : '#53c556'], ['OPEN ORDERS', open, open ? '#ffd27a' : '#53c556'], ['SENSORS ONLINE', online + '/' + devs.length, '#53c556'], ['UPLINKS/MIN', Pf.upTimes.length, '#7fdcff']];
       var iw = w / items.length;
       items.forEach(function (it, i) {
         var ix = x + i * iw;
@@ -319,7 +320,7 @@
     font(fs, 400);
     if (!rows.length) { g.fillStyle = '#93a4b8'; g.fillText('All quiet. No reports yet.', bx + 10, by + 6 + lh * 1.5); }
     rows.forEach(function (r, i) {
-      var t = new Date(r.t), line = (t.getHours() < 10 ? '0' : '') + t.getHours() + ':' + (t.getMinutes() < 10 ? '0' : '') + t.getMinutes() + '  ' + r.text;
+      var T = Sim.tod(r.t), line = (T.h < 10 ? '0' : '') + T.h + ':' + (T.m < 10 ? '0' : '') + T.m + '  ' + r.text;
       g.fillStyle = r.kind === 'done' ? '#7ee08f' : r.kind === 'escalation' ? '#ff8a8a' : r.kind === 'health' ? '#ffd27a' : '#e3ebf5';
       g.fillText(wrap(line, bw - 20, 1)[0], bx + 10, by + 6 + lh * (i + 1.5));
     });

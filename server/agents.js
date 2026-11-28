@@ -71,7 +71,6 @@ export class WashroomAgent {
   }
 
   cleanerDone(task, t) {
-    if (task.reasons.some(x => x.type === 'USAGE')) this.c.sinceClean = 0;
     this.say(t, `${task.cleaner} says done. Checking the sensors to confirm.`);
     this.verify(t);
   }
@@ -84,11 +83,11 @@ export class WashroomAgent {
     const open = [], notes = [];
     for (const x of task.reasons) {
       if (x.type === 'ODOUR' || x.type === 'ODOUR_RISING') {
-        const g = fresh.find(([, s]) => s.model === 'GS301');
+        const g = fresh.find(([, s]) => s.model === 'GS301' && s.data.nh3 != null);
         const hasGs = Object.values(this.sensors).some(s => s.model === 'GS301');
         if (!hasGs) notes.push('no odour sensor to confirm');
         else if (!g) open.push('waiting for odour reading');
-        else if (g[1].data.nh3 < th.nh3 * 0.7 && g[1].data.h2s < th.h2s) notes.push(`air OK (NH₃ ${g[1].data.nh3} ppm)`);
+        else if (!(g[1].data.nh3 >= th.nh3 * 0.7) && !(g[1].data.h2s >= th.h2s)) notes.push(`air OK (NH₃ ${g[1].data.nh3} ppm)`);
         else open.push(`NH₃ still ${g[1].data.nh3} ppm`);
       } else if (x.type === 'TISSUE' || x.type === 'TISSUE_SOON') {
         const s = this.sensors[x.eui];
@@ -98,7 +97,11 @@ export class WashroomAgent {
         else open.push(`${s.position || 'roll'} still ${s.data.remaining}%`);
       } else notes.push('usage counter reset');
     }
-    if (!open.length) { this.say(t, `Verified clean: ${notes.join(', ')}. Reported to manager.`); return this.mgr.verified(task, notes, t); }
+    if (!open.length) {
+      this.c.sinceClean = 0; // a verified clean starts the usage count again
+      this.say(t, `Verified clean: ${notes.join(', ')}. Reported to manager.`);
+      return this.mgr.verified(task, notes, t);
+    }
     const waiting = open.every(o => o.startsWith('waiting'));
     const window = 2.5 * Math.max(...Object.values(this.sensors).map(s => this.site.intervals[s.model] || 600)) * 1000 + 2 * MIN;
     if (!waiting || t - task.tDone > window) {
@@ -128,7 +131,7 @@ export class WashroomAgent {
     return {
       id: this.wr.id, name: this.wr.name, gender: this.wr.gender, level: this.wr.level, cleaners: this.wr.cleaners || [],
       state: task ? (task.status === 'done' ? 'verifying' : 'cleaning') : issues.length ? 'attention' : 'ok',
-      doing: task ? `${task.reasons.map(x => CLEAN_TYPES[x.type]).join(' + ')} · ${task.cleaner || 'no cleaner'} · ${task.status}` :
+      doing: task ? `${task.reasons.map(x => CLEAN_TYPES[x.type]).join(' + ')} · ${task.cleaner || 'no cleaner'} · ${task.stuck ? 'nobody responded, needs a supervisor' : task.status}` :
         issues.length ? issues[0] : 'All good. Watching sensors.',
       visitorsToday: this.c.todayIn, insideNow: Math.max(0, this.c.todayIn - this.c.todayOut), sinceClean: this.c.sinceClean,
       air: g ? { nh3: g.data.nh3, h2s: g.data.h2s, temp: g.data.temperature, rh: g.data.humidity } : null,
@@ -149,9 +152,9 @@ export class Manager {
       CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, wr TEXT, status TEXT, t INTEGER, json TEXT);
       CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
       CREATE INDEX IF NOT EXISTS up_t ON uplinks(t);`);
-    this.tasks = db.prepare(`SELECT json FROM tasks WHERE t > ? ORDER BY t DESC LIMIT 200`).all(Date.now() - 7 * 86400e3).map(x => JSON.parse(x.json));
+    this.tasks = db.prepare(`SELECT json FROM tasks WHERE status IN ('assigned','accepted','cleaning','done') OR t > ? ORDER BY t DESC LIMIT 500`).all(Date.now() - 7 * 86400e3).map(x => JSON.parse(x.json));
+    this.seq = db.prepare(`SELECT id FROM tasks`).all().reduce((m, x) => Math.max(m, +x.id.split('-').pop() || 0), 0);
     this.reports = db.prepare(`SELECT * FROM reports ORDER BY t DESC LIMIT 200`).all().map(x => ({ ...x }));
-    this.seq = this.tasks.length ? Math.max(...this.tasks.map(x => +x.id.split('-').pop())) : 0;
   }
 
   dayOf(t) { return new Date(t + this.site.tz * 3600e3).toISOString().slice(0, 10); }
@@ -200,24 +203,46 @@ export class Manager {
     task = { id: `WO-${this.dayOf(t).slice(2).replace(/-/g, '')}-${String(++this.seq).padStart(3, '0')}`, wr: wr.id, wrName: wr.name,
       reasons: [reason], status: 'assigned', cleaner: this.pick(wr), tCreated: t, tAssigned: t, attempts: 0, escalations: 0, history: [] };
     this.step(task, 'assigned', t, `to ${task.cleaner || 'nobody (no cleaners set up)'}`);
-    this.tasks.unshift(task); this.tasks.length = Math.min(this.tasks.length, 200); this.save(task);
+    this.tasks.unshift(task); this.trim(); this.save(task);
     this.report(wr.id, 'task', `${task.id} opened: ${reason.detail}. Sent to ${task.cleaner || 'nobody'}.`, t);
     this.tell(task, `Please clean ${wr.name}: ${reason.detail}. Task ${task.id}.`);
     return true;
   }
 
+  // Keep every open task; keep only the newest 200 finished ones in memory (all stay in the database).
+  trim() {
+    let closed = 0;
+    this.tasks = this.tasks.filter(x => ACTIVE.includes(x.status) || ++closed <= 200);
+  }
+
+  // Housekeeping once a day: readings and reports older than `days` are deleted.
+  prune(t, days) {
+    const cut = t - days * 86400e3;
+    this.db.prepare('DELETE FROM uplinks WHERE t < ?').run(cut);
+    this.db.prepare('DELETE FROM reports WHERE t < ?').run(cut);
+  }
+
   step(task, status, t, note = '') { task.status = status; task.history.push({ t, status, note }); }
 
-  // Cleaner presses a button: accept, start, done.
+  // A button press: accept, start, done (cleaner or manager), close (manager only, ends a job the sensors cannot confirm).
+  // Steps only go forward, so a stale page cannot move a job back. `by` empty = the manager pressed it on the agents page.
   action(id, act, by, t) {
-    const task = this.tasks.find(x => x.id === id), next = { accept: 'accepted', start: 'cleaning', done: 'done' }[act];
-    if (!task || !next || !ACTIVE.includes(task.status) || task.status === 'done') return { error: 'task not open' };
+    const task = this.tasks.find(x => x.id === id), next = { accept: 'accepted', start: 'cleaning', done: 'done', close: 'verified' }[act];
+    if (!task || !next || !ACTIVE.includes(task.status)) return { error: 'this job is already finished' };
+    if (act === 'close') {
+      task.tVerified = t; this.step(task, 'verified', t, 'closed by manager');
+      this.report(task.wr, 'done', `${task.id} closed by the manager without sensor confirmation.`, t);
+      this.save(task);
+      return { ok: true, task };
+    }
+    if (ACTIVE.indexOf(next) <= ACTIVE.indexOf(task.status)) return { error: `already ${task.status === 'done' ? 'done, the agent is checking the sensors' : task.status}` };
     if (by && by !== task.cleaner) { task.cleaner = by; } // another cleaner took it over
+    delete task.stuck;
     if (act === 'accept') task.tAccepted = t;
     if (act === 'start') { task.tAccepted ||= t; task.tStart = t; }
     if (act === 'done') { task.tAccepted ||= t; task.tStart ||= t; task.tDone = t; }
-    this.step(task, next, t, by || '');
-    this.report(task.wr, 'task', `${task.id}: ${task.cleaner} ${{ accept: 'accepted', start: 'started cleaning', done: 'finished, agent is checking sensors' }[act]}`, t);
+    this.step(task, next, t, by || 'by manager');
+    this.report(task.wr, 'task', `${task.id}: ${by ? task.cleaner : 'manager (for ' + task.cleaner + ')'} ${{ accept: 'accepted', start: 'started cleaning', done: 'finished, agent is checking sensors' }[act]}`, t);
     this.save(task);
     if (act === 'done') this.agents[task.wr]?.cleanerDone(task, t);
     return { ok: true, task };
@@ -231,7 +256,7 @@ export class Manager {
   }
 
   failed(task, open, t) {
-    task.attempts++; task.tAssigned = t; delete task.tDone;
+    task.attempts++; task.tAssigned = t; task.tried = [task.cleaner]; delete task.tDone;
     this.step(task, 'assigned', t, `recheck: ${open.join(', ')}`);
     this.report(task.wr, 'task', `${task.id} NOT clean yet (${open.join(', ')}). Sent back to ${task.cleaner}.`, t);
     this.tell(task, `${task.wrName} is not clean yet: ${open.join(', ')}. Please recheck. Task ${task.id}.`);
@@ -241,9 +266,15 @@ export class Manager {
   // Escalation: nobody accepted in time -> next cleaner; cleaning too long -> flag it once.
   tick(t) {
     for (const task of this.tasks) {
-      if (task.status === 'assigned' && t - task.tAssigned > this.site.ackMin * MIN) {
+      if (task.status === 'assigned' && !task.stuck && t - task.tAssigned > this.site.ackMin * MIN) {
         const wr = this.site.washrooms.find(w => w.id === task.wr) || { cleaners: [] };
-        const prev = task.cleaner, next = this.pick(wr, [prev]) || prev;
+        const prev = task.cleaner, tried = task.tried = [...new Set([...(task.tried || []), prev].filter(Boolean))], next = this.pick(wr, tried);
+        if (!next) { // everyone was asked: tell the supervisor once and stop chasing
+          task.stuck = true;
+          this.report(task.wr, 'escalation', `${task.id}: nobody responded (${tried.join(', ') || 'no cleaners set up'}). Needs a supervisor.`, t);
+          this.save(task);
+          continue;
+        }
         task.cleaner = next; task.tAssigned = t; task.escalations++;
         this.step(task, 'assigned', t, `escalated from ${prev}`);
         this.report(task.wr, 'escalation', `${task.id}: ${prev} did not respond in ${this.site.ackMin} min. Reassigned to ${next}.`, t);
@@ -254,6 +285,19 @@ export class Manager {
         this.report(task.wr, 'escalation', `${task.id}: ${task.cleaner} has been on it over ${this.site.cleanMin} min.`, t);
         this.save(task);
       }
+    }
+  }
+
+  // A cleaner was removed: their jobs that are not yet done go to someone else.
+  cleanerRemoved(name, t) {
+    for (const task of this.tasks) {
+      if (task.cleaner !== name || !['assigned', 'accepted', 'cleaning'].includes(task.status)) continue;
+      const wr = this.site.washrooms.find(w => w.id === task.wr) || { cleaners: [] };
+      task.cleaner = this.pick(wr, [name]); task.tAssigned = t; task.tried = [name]; delete task.stuck; delete task.overdue;
+      this.step(task, 'assigned', t, `${name} removed`);
+      this.report(task.wr, 'task', `${task.id}: ${name} was removed. Sent to ${task.cleaner || 'nobody'}.`, t);
+      this.tell(task, `Please clean ${task.wrName}: ${task.reasons.map(x => x.detail).join('; ')}. Task ${task.id}.`);
+      this.save(task);
     }
   }
 

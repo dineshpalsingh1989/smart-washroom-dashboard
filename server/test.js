@@ -73,12 +73,57 @@ assert.equal(mgr.reports.filter(x => /VS350 Entrance silent/.test(x.text)).lengt
 a.uplink('V', VS, { total_in: 7, total_out: 3 }, {}, t + 2 * MIN); a.tick(t + 2 * MIN);
 assert.match(mgr.reports[0].text, /fixed: VS350 Entrance/);
 
+// a clean that was verified starts the usage count again (no new "heavy use" job a minute later)
+{
+  const s2 = structuredClone(site); s2.cleaners = [{ name: 'Ali' }]; s2.washrooms = [{ id: 'X', name: 'X', gender: 'F', level: 1, cleaners: ['Ali'] }];
+  const m2 = new Manager(s2, new DatabaseSync(':memory:')), b = m2.agents.X = new WashroomAgent(s2.washrooms[0], s2, m2);
+  const G = { model: 'GS301', position: 'Pillar' };
+  let u = t;
+  b.uplink('V', VS, { total_in: 100, total_out: 100 }, {}, u); b.uplink('V', VS, { total_in: 104, total_out: 104 }, {}, u);
+  b.uplink('G', G, { nh3: 6, h2s: 0.01 }, {}, u);
+  const job = m2.activeTask('X');
+  b.uplink('V', VS, { total_in: 111, total_out: 111 }, {}, u); // usage passes the limit while the odour job is open
+  m2.action(job.id, 'done', 'Ali', u += MIN);
+  // a GS301 frame with H2S "polarizing" has no h2s value: NH3 is fine, so that is not a reason to send it back
+  b.uplink('G', G, { nh3: 0.5, h2s_sensor_status: 'polarizing' }, {}, u += MIN);
+  assert.equal(job.status, 'verified', 'missing H2S value does not block verification');
+  assert.equal(b.c.sinceClean, 0, 'usage count restarts after a verified clean');
+  b.uplink('V', VS, { total_in: 112, total_out: 112 }, {}, u += MIN);
+  assert.equal(m2.activeTask('X'), undefined, 'no new heavy-use job straight after a clean');
+
+  // done with no fresh reading at all: after the waiting window it goes back to the cleaner
+  b.uplink('G', G, { nh3: 7, h2s: 0.01 }, {}, u += MIN);
+  const j2 = m2.activeTask('X');
+  m2.action(j2.id, 'done', 'Ali', u += MIN);
+  b.tick(u + 5 * MIN); assert.equal(j2.status, 'done', 'still waiting inside the window');
+  b.tick(u + 20 * MIN); assert.equal(j2.status, 'assigned', 'no reading in time -> back to the cleaner'); assert.equal(j2.attempts, 1);
+
+  // steps only go forward; the manager can close a job by hand
+  m2.action(j2.id, 'start', 'Ali', u + 21 * MIN);
+  assert.match(m2.action(j2.id, 'accept', 'Ali', u + 22 * MIN).error, /already cleaning/);
+  assert.equal(j2.status, 'cleaning');
+  assert.equal(m2.action(j2.id, 'close', null, u + 23 * MIN).ok, true); assert.equal(j2.status, 'verified');
+
+  // only one cleaner and they never answer: one round, then "needs a supervisor", then silence
+  b.uplink('G', G, { nh3: 8, h2s: 0.01 }, {}, u += 30 * MIN);
+  const j3 = m2.activeTask('X');
+  for (let k = 1; k <= 12; k++) m2.tick(u + k * 11 * MIN);
+  assert.equal(j3.stuck, true); assert.equal(j3.escalations, 0, 'never "reassigned" to the same person');
+  assert.equal(m2.reports.filter(x => x.kind === 'escalation').length, 1, 'the supervisor is told once');
+
+  // removing a cleaner hands their open job to someone else
+  s2.cleaners.push({ name: 'Bala' });
+  m2.cleanerRemoved('Ali', u + 200 * MIN);
+  assert.equal(j3.cleaner, 'Bala'); assert.equal(j3.stuck, undefined);
+}
+
 // uplink parsing for the three common formats + model guess
 const b64 = Buffer.from([0x01, 0x75, 0x64, 0x03, 0x82, 0x3e, 0x00, 0x04, 0xd6, 0x45]).toString('base64');
 assert.equal(parseUplink({ devEUI: '24e1246b10000001', data: b64, fPort: 85 }).eui, '24E1246B10000001');
 assert.equal(parseUplink({ deviceInfo: { devEui: '24e1246b10000001' }, data: b64, rxInfo: [{ rssi: -70, snr: 8 }] }).snr, 8);
 assert.equal(parseUplink({ end_device_ids: { dev_eui: '24E1246B10000001' }, uplink_message: { frm_payload: b64, f_port: 85 } }).fPort, 85);
 assert.equal(parseUplink({ devEUI: 'nope', data: b64 }), null);
+assert.equal(parseUplink({ devEUI: '24e1246b10000001', data: b64, rxInfo: [{ rssi: '<img src=x onerror=alert(1)>' }] }).rssi, null, 'radio values are numbers only');
 assert.equal(guessModel([...Buffer.from(b64, 'base64')]), 'WS201');
 
 // end to end: fake gateway -> built-in broker -> discovered -> assigned -> agent reads it
@@ -86,7 +131,7 @@ const dir = mkdtempSync(join(tmpdir(), 'wr-'));
 const box = await start({ mqttPort: 0, httpPort: 0, dataDir: dir, env: { MQTT_USER: 'gw', MQTT_PASS: 'pw' } });
 await assert.rejects(mqttClient('127.0.0.1', box.mqttPort, { user: 'gw', pass: 'wrong' }));
 const gw = await mqttClient('127.0.0.1', box.mqttPort, { user: 'gw', pass: 'pw' });
-const api = async (p, body) => (await fetch(`http://127.0.0.1:${box.httpPort}${p}`, body ? { method: 'POST', body: JSON.stringify(body) } : {})).json();
+const api = async (p, body) => (await fetch(`http://127.0.0.1:${box.httpPort}${p}`, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {})).json();
 const wait = () => new Promise(r => setTimeout(r, 150));
 await gw.publish('up', uplink('24E1245A30000009', 'GS301', { battery: 97, temperature: 25, humidity: 60, nh3: 7.5, h2s: 0.01 })); await wait();
 let st = await api('/api/state');
@@ -100,6 +145,25 @@ assert.equal(f1.air.nh3, 7.5); assert.equal(f1.state, 'cleaning');
 assert.equal(st.tasks[0].cleaner, 'Siti Aminah');
 assert.equal((await fetch(`http://127.0.0.1:${box.httpPort}/server/index.js`)).status, 404, 'server code is not served');
 assert.equal((await fetch(`http://127.0.0.1:${box.httpPort}/`)).status, 200);
-gw.end(); await box.close(); rmSync(dir, { recursive: true, force: true });
+
+// bad requests get an error and the box keeps running
+const raw = (p, o) => fetch(`http://127.0.0.1:${box.httpPort}${p}`, o);
+assert.equal((await raw('/%E0%A4%A')).status, 400);
+assert.equal((await raw('/api/task', { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'null' })).status, 400);
+assert.equal((await raw('/api/cleaner', { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{"name":"x"}' })).status, 415, 'another web page cannot post plain text');
+assert.match((await api('/api/washroom', { id: 'f1', name: 'dup', gender: 'F', level: 1, add: true })).error, /already exists/);
+assert.match((await api('/api/washroom', { id: 'Z1', name: 'Z', gender: 'F', level: 1.5 })).error, /whole number/);
+assert.equal((await api('/api/washroom', { id: 'G0', name: 'Ground', gender: 'U', level: 0 })).ok, true);
+assert.equal((await api('/api/state')).site.washrooms.find(w => w.id === 'G0').level, 0, 'ground floor is level 0');
+
+// restart on the same data: the open job, the agent's numbers and the job numbering carry on
+const jobId = st.tasks[0].id;
+gw.end(); await box.close();
+const box2 = await start({ mqttPort: 0, httpPort: 0, dataDir: dir, env: {} });
+const st2 = await (await fetch(`http://127.0.0.1:${box2.httpPort}/api/state`)).json();
+assert.equal(st2.tasks.find(x => x.id === jobId)?.status, 'assigned', 'open job survives a restart');
+assert.equal(st2.agents.find(x => x.id === 'F1').air.nh3, 7.5, 'agent remembers its sensors');
+assert.ok(box2.mgr.seq >= +jobId.split('-').pop(), 'job numbers do not restart');
+await box2.close(); rmSync(dir, { recursive: true, force: true });
 
 console.log('all checks passed');

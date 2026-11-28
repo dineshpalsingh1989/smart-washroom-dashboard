@@ -42,7 +42,9 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: va
 .feed .tm { color: var(--dim); font: 12px var(--mono); }
 .tag { font-size: 10.5px; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: #1b2a3a; color: var(--muted); text-align: center; }
 .k-done { color: var(--good); } .k-escalation { color: var(--bad); } .k-health { color: var(--warn); } .k-task { color: var(--accent); }
-.agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+.agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr)); gap: 12px; }
+#setup table, .agent table { display: block; overflow-x: auto; }
+.warnbar { background: #3a2a0c; border: 1px solid #8a6a1f; color: #ffd27a; border-radius: 8px; padding: 8px 12px; }
 .agent { border-left: 4px solid var(--good); }
 .agent.cleaning { border-left-color: var(--warn); } .agent.verifying { border-left-color: var(--accent); } .agent.attention { border-left-color: var(--bad); }
 .agent .hd { display: flex; align-items: center; gap: 8px; }
@@ -99,17 +101,25 @@ body.cleaner .task button { padding: 12px 18px; font-size: 15px; }
 var me = new URLSearchParams(location.search).get('cleaner');
 var S = null, setupSig = '', err = {};
 var LABEL = { ODOUR: 'Bad odour', ODOUR_RISING: 'Odour rising', TISSUE: 'Tissue low', TISSUE_SOON: 'Tissue running out', USAGE: 'Heavy use' };
-var POS = { VS350: 'Entrance ceiling', GS301: 'Pillar', WS201: 'Cubicle 1' };
+var POS = { VS350: 'Entrance ceiling', GS301: 'Pillar' };
+// Default spot for a new sensor: tissue sensors take the next free cubicle number in that washroom.
+function spot(model, wr) {
+  if (model !== 'WS201') return POS[model];
+  var used = Object.keys(S.site.sensors).filter(function (e) { var s = S.site.sensors[e]; return s.washroom === wr && s.model === 'WS201'; }).length;
+  return 'Cubicle ' + (used + 1);
+}
 
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
 function hm(t) { return t ? new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '–'; }
 function ago(t) { var s = Math.round((S.now - t) / 1000); return s < 90 ? s + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : Math.round(s / 3600) + ' h'; }
 function $(id) { return document.getElementById(id); }
 function api(path, body) {
-  return fetch(path, body ? { method: 'POST', body: JSON.stringify(body) } : {}).then(function (r) { return r.json(); });
+  return fetch(path, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {})
+    .then(function (r) { return r.json().catch(function () { return { error: r.status === 401 ? 'login required: reload the page' : 'box error ' + r.status }; }); })
+    .catch(function () { return { error: 'box offline, try again' }; });
 }
 function post(path, body, key) {
-  return api(path, body).then(function (r) { err[key] = r.error || ''; setupSig = ''; return refresh(); });
+  return api(path, body).then(function (r) { err[key] = r.error || ''; setupSig = ''; return refresh(true); });
 }
 
 function reading(s) {
@@ -123,25 +133,30 @@ function reading(s) {
 function taskHtml(t, forCleaner) {
   var open = ['assigned', 'accepted', 'cleaning'].indexOf(t.status) >= 0, b = '';
   if (open) {
-    var by = forCleaner ? me : t.cleaner;
+    var by = forCleaner ? me : ''; // empty = pressed by the manager on this page
     if (t.status === 'assigned') b += '<button data-task="' + esc(t.id) + '" data-act="accept" data-by="' + esc(by) + '">Accept</button>';
     if (t.status !== 'cleaning') b += '<button data-task="' + esc(t.id) + '" data-act="start" data-by="' + esc(by) + '">Start cleaning</button>';
     b += '<button class="go" data-task="' + esc(t.id) + '" data-act="done" data-by="' + esc(by) + '">Done</button>';
   }
+  if (!forCleaner && t.status !== 'verified') b += '<button class="ghost" data-task="' + esc(t.id) + '" data-act="close" data-by="" title="Close this job without waiting for the sensors">Close job</button>';
   var last = t.history[t.history.length - 1] || {};
   return '<div class="task"><div><b>' + esc(t.wrName) + '</b> <span class="mono">' + esc(t.id) + '</span> · <b class="st-' + esc(t.status) + '">' +
-    (t.status === 'done' ? 'agent verifying' : esc(t.status)) + '</b>' + (t.attempts ? ' · recheck ×' + t.attempts : '') + (t.escalations ? ' · escalated ×' + t.escalations : '') +
+    (t.status === 'done' ? 'agent verifying' : esc(t.status)) + '</b>' + (t.attempts ? ' · recheck ×' + t.attempts : '') + (t.escalations ? ' · escalated ×' + t.escalations : '') + (t.stuck ? ' · <b class="st-assigned">nobody responded, needs a supervisor</b>' : '') +
     '<div>' + t.reasons.map(function (x) { return esc(LABEL[x.type] + ': ' + x.detail); }).join('<br>') + '</div>' +
     '<div class="hint">' + esc(t.cleaner || 'no cleaner') + ' · opened ' + hm(t.tCreated) + (last.note ? ' · ' + esc(last.note) : '') + '</div></div>' +
     '<div class="acts">' + b + '</div></div>';
 }
 
 function renderCleaner() {
+  if (!S.site.cleaners.some(function (c) { return c.name === me; })) {
+    $('app').innerHTML = '<section class="panel"><h2>Unknown cleaner</h2><p>There is no cleaner called <b>' + esc(me) + '</b>. Ask your supervisor for your link.</p></section>';
+    return;
+  }
   var mine = S.tasks.filter(function (t) { return t.cleaner === me && t.status !== 'verified'; });
   var doneToday = S.manager.summary.byCleaner.filter(function (c) { return c.name === me; })[0];
   $('app').innerHTML = '<section class="panel"><h2>' + esc(me) + ' · my jobs</h2>' +
     (mine.length ? mine.map(function (t) { return taskHtml(t, true); }).join('') : '<p class="hint">No jobs right now. The agents will send one when a washroom needs you.</p>') +
-    '<p class="hint">Done today: ' + (doneToday ? doneToday.done : 0) + '. After you press Done, the agent checks the sensors before closing the job.</p></section>';
+    '<div class="err">' + esc(err.task) + '</div><p class="hint">Done today: ' + (doneToday ? doneToday.done : 0) + '. After you press Done, the agent checks the sensors before closing the job.</p></section>';
 }
 
 function render() {
@@ -150,7 +165,8 @@ function render() {
   var k = [['Visitors today', m.visitorsToday], ['Tasks today', m.tasksToday], ['Open now', m.open], ['Verified clean', m.verifiedToday],
     ['Avg response', m.avgResponseMin == null ? '–' : m.avgResponseMin + ' min'], ['Avg cleaning', m.avgCleanMin == null ? '–' : m.avgCleanMin + ' min'],
     ['First-time right', m.firstTimeRight == null ? '–' : m.firstTimeRight + '%'], ['Escalations', m.escalations]];
-  var html = '<div class="row2"><section class="panel"><h2>Manager agent</h2><div class="kpis">' +
+  var html = (S.open ? '<div class="warnbar">⚠ No password is set on this box: anyone on this network can open this page and change the setup. Set ADMIN_PASSWORD (and MQTT_USER / MQTT_PASS).</div>' : '') +
+    '<div class="row2"><section class="panel"><h2>Manager agent</h2><div class="kpis">' +
     k.map(function (x) { return '<div class="kpi"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div></div>'; }).join('') + '</div>' +
     '<h2 style="margin-top:12px">Cleaners</h2><div class="chips">' + m.byCleaner.map(function (c) {
       return '<a class="chip" href="?cleaner=' + encodeURIComponent(c.name) + '" title="Open this cleaner\'s phone view">' + esc(c.name) + ' · ' + c.active + ' active · ' + c.done + ' done</a>';
@@ -168,20 +184,23 @@ function render() {
       (a.sensors.length ? '<table><tr><th>Sensor</th><th>Reading</th><th>Seen</th><th></th></tr>' + a.sensors.map(function (s) {
         var late = S.now - s.t > 2.5 * (S.site.intervals[s.model] || 600) * 1000;
         return '<tr><td><b>' + s.model + '</b> ' + esc(s.position) + '<div class="mono hint">' + esc(s.eui) + '</div></td><td>' + esc(reading(s)) +
-          (s.data.battery != null ? '<div class="hint">🔋 ' + s.data.battery + '%' + (s.rssi != null ? ' · ' + s.rssi + ' dBm' : '') + '</div>' : '') +
-          '</td><td class="' + (late ? 'old' : '') + '">' + ago(s.t) + '</td><td><button class="ghost" data-unassign="' + esc(s.eui) + '" title="Remove from this agent">✕</button></td></tr>';
+          (s.data.battery != null ? '<div class="hint">🔋 ' + esc(s.data.battery) + '%' + (s.rssi != null ? ' · ' + esc(s.rssi) + ' dBm' : '') + '</div>' : '') +
+          '</td><td class="' + (late ? 'old' : '') + '">' + ago(s.t) + '</td><td><button class="ghost" data-unassign="' + esc(s.eui) + '" title="Remove from this agent" aria-label="Remove sensor ' + esc(s.eui) + '">✕</button></td></tr>';
       }).join('') + '</table>' : '<p class="hint">No sensors yet. Assign one below.</p>') +
       '<div class="chips">' + (a.cleaners.length ? a.cleaners.map(function (n) { return '<span class="chip">🧹 ' + esc(n) + '</span>'; }).join('') : '<span class="chip">no cleaner assigned</span>') + '</div>' +
       '<ul class="think">' + a.log.map(function (l) { return '<li><span class="mono hint">' + hm(l.t) + '</span> ' + esc(l.text) + '</li>'; }).join('') + '</ul></div>';
   }).join('') + '</div></section>';
 
   var open = S.tasks.filter(function (t) { return t.status !== 'verified'; }), closed = S.tasks.filter(function (t) { return t.status === 'verified'; }).slice(0, 8);
-  html += '<section class="panel"><h2>Cleaning tasks</h2>' + (open.length ? open.map(function (t) { return taskHtml(t); }).join('') : '<p class="hint">No open tasks.</p>') +
-    (closed.length ? '<details><summary>Recently verified (' + closed.length + ')</summary>' + closed.map(function (t) { return taskHtml(t); }).join('') + '</details>' : '') + '</section>';
+  html += '<section class="panel"><h2>Cleaning tasks</h2><div class="err">' + esc(err.task) + '</div>' + (open.length ? open.map(function (t) { return taskHtml(t); }).join('') : '<p class="hint">No open tasks.</p>') +
+    (closed.length ? '<details id="verified"><summary>Recently verified (' + closed.length + ')</summary>' + closed.map(function (t) { return taskHtml(t); }).join('') + '</details>' : '') + '</section>';
   html += '<section class="panel" id="setup"></section>';
 
   var old = $('setup'), sig = JSON.stringify([Object.keys(S.discovered), S.site, err]);
+  var opened = !!($('verified') && $('verified').open), scrolls = [].map.call(document.querySelectorAll('.feed, .think'), function (el) { return el.scrollTop; });
   $('app').innerHTML = html;
+  if ($('verified')) $('verified').open = opened;
+  [].forEach.call(document.querySelectorAll('.feed, .think'), function (el, i) { el.scrollTop = scrolls[i] || 0; });
   // Keep the setup forms as they are (typed text, chosen options) unless the setup data changed.
   if (old && sig === setupSig) $('setup').replaceWith(old);
   else { setupSig = sig; $('setup').innerHTML = setupHtml(); }
@@ -194,37 +213,38 @@ function setupHtml() {
   var d = S.discovered, keys = Object.keys(d);
   var h = '<h2>Plug &amp; play setup</h2><p class="hint">Point the gateway\'s MQTT uplink at this box (port 1883). A sensor that sends data appears here. Pick its washroom and spot, and that washroom\'s agent starts watching it.</p>';
   h += '<h2 style="margin-top:10px">New devices (' + keys.length + ')</h2>' + (keys.length ? '<table><tr><th>DevEUI</th><th>Seen</th><th>Assign to agent</th></tr>' + keys.map(function (eui) {
-    var x = d[eui], m = x.guess || 'GS301';
+    var x = d[eui], m = x.guess || 'GS301', w0 = S.site.washrooms[0] ? S.site.washrooms[0].id : '';
     return '<tr><td class="mono">' + esc(eui) + '<div class="hint">' + x.count + ' uplinks' + (x.guess ? ' · looks like ' + x.guess : '') + '</div></td><td>' + ago(x.last) + '</td><td>' +
       '<form class="line" data-assign="' + esc(eui) + '"><select name="model">' + modelOptions(m) + '</select><select name="washroom">' + wrOptions() + '</select>' +
-      '<input name="position" placeholder="Spot" value="' + esc(POS[m]) + '" size="12"><button>Assign</button></form></td></tr>';
+      '<input name="position" placeholder="Spot" value="' + esc(spot(m, w0)) + '" size="12" aria-label="Spot"><button>Assign</button></form></td></tr>';
   }).join('') + '</table>' : '<p class="hint">Waiting for sensors… (try <span class="mono">npm run demo</span> in the server folder for fake ones)</p>');
-  h += '<details style="margin-top:8px"><summary>Add a sensor by DevEUI before it is powered on</summary><form class="line" data-assign=""><input name="eui" placeholder="DevEUI (16 hex)" size="18" class="mono">' +
+  h += '<details style="margin-top:8px"><summary>Add a sensor by DevEUI before it is powered on</summary><form class="line" data-assign=""><input name="eui" placeholder="DevEUI (16 hex)" size="18" class="mono" aria-label="DevEUI">' +
     '<select name="model">' + modelOptions() + '</select><select name="washroom">' + wrOptions() + '</select><input name="position" placeholder="Spot, e.g. Cubicle 3" size="14"><button>Assign</button></form></details>';
   h += '<div class="err">' + esc(err.assign) + '</div>';
 
   var cl = S.site.cleaners;
   h += '<div class="row2" style="margin-top:10px"><div><h2>Washrooms (one agent each)</h2><p class="hint">Type and level change how the toilet is drawn on the Live floor (male: cubicles + urinals; female and unisex/OKU: cubicles). The live page redraws itself.</p><table><tr><th>ID</th><th>Name</th><th>Type</th><th>Level</th><th>Cleaners</th><th></th></tr>' + S.site.washrooms.map(function (w) {
     var f = ' data-wrf="' + esc(w.id) + '"';
-    return '<tr><td>' + esc(w.id) + '</td><td><input' + f + ' data-f="name" value="' + esc(w.name) + '" size="10" aria-label="Name"></td>' +
+    return '<tr data-row="' + esc(w.id) + '"><td>' + esc(w.id) + '</td><td><input' + f + ' data-f="name" value="' + esc(w.name) + '" size="10" aria-label="Name"></td>' +
       '<td><select' + f + ' data-f="gender" aria-label="Type">' + [['M', 'Male'], ['F', 'Female'], ['U', 'Unisex / OKU']].map(function (o) {
         return '<option value="' + o[0] + '"' + (w.gender === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></td>' +
-      '<td><input' + f + ' data-f="level" type="number" min="0" value="' + esc(w.level) + '" style="width:56px" aria-label="Level"></td><td>' + cl.map(function (c) {
+      '<td><input' + f + ' data-f="level" type="number" min="-5" step="1" value="' + esc(w.level) + '" style="width:56px" aria-label="Level"></td><td>' + cl.map(function (c) {
       return '<label style="margin-right:6px;white-space:nowrap"><input type="checkbox" data-wr="' + esc(w.id) + '" value="' + esc(c.name) + '"' + (w.cleaners.indexOf(c.name) >= 0 ? ' checked' : '') + '> ' + esc(c.name) + '</label>';
-    }).join('') + '</td><td><button class="ghost" data-delwr="' + esc(w.id) + '" title="Delete washroom">✕</button></td></tr>';
-  }).join('') + '</table><form class="line" id="addwr"><input name="id" placeholder="ID e.g. M3" size="6"><input name="name" placeholder="Name e.g. L3 Male" size="12">' +
-    '<select name="gender"><option value="M">Male</option><option value="F">Female</option><option value="U">Unisex / OKU</option></select><input name="level" type="number" min="0" value="1" style="width:60px" aria-label="Level"><button>Add washroom</button></form>' +
+    }).join('') + '</td><td><button class="ghost" data-delwr="' + esc(w.id) + '" title="Delete washroom" aria-label="Delete washroom ' + esc(w.id) + '">✕</button></td></tr>';
+  }).join('') + '</table><form class="line" id="addwr"><input name="id" placeholder="ID e.g. M3" size="6" aria-label="Washroom ID"><input name="name" placeholder="Name e.g. L3 Male" size="12">' +
+    '<select name="gender"><option value="M">Male</option><option value="F">Female</option><option value="U">Unisex / OKU</option></select><input name="level" type="number" min="-5" step="1" value="1" style="width:60px" aria-label="Level"><button>Add washroom</button></form>' +
     '<div class="err">' + esc(err.wr) + '</div></div>';
   h += '<div><h2>Cleaners</h2><table><tr><th>Name</th><th>Telegram</th><th></th></tr>' + cl.map(function (c) {
     return '<tr><td><a href="?cleaner=' + encodeURIComponent(c.name) + '" style="color:var(--accent)">' + esc(c.name) + '</a></td><td>' + (c.telegram ? '✓ linked' : '<span class="hint">not linked</span>') +
-      '</td><td><button class="ghost" data-delcl="' + esc(c.name) + '" title="Remove cleaner">✕</button></td></tr>';
-  }).join('') + '</table><form class="line" id="addcl"><input name="name" placeholder="Name" size="12"><input name="telegram" placeholder="Telegram chat ID (optional)" size="18"><button>Add / update</button></form>' +
+      '</td><td><button class="ghost" data-delcl="' + esc(c.name) + '" title="Remove cleaner" aria-label="Remove cleaner ' + esc(c.name) + '">✕</button></td></tr>';
+  }).join('') + '</table><form class="line" id="addcl"><input name="name" placeholder="Name" size="12"><input name="telegram" placeholder="Telegram chat ID (optional)" size="18" aria-label="Telegram chat ID"><button>Add / update</button></form>' +
     '<div class="err">' + esc(err.cl) + '</div><p class="hint">Each cleaner opens their own link on their phone to accept and finish jobs. With a Telegram chat ID (and the bot token on the box) they also get a message.</p></div></div>';
   return h;
 }
 
 document.addEventListener('click', function (e) {
   var b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.task && b.dataset.act === 'close' && !confirm('Close job ' + b.dataset.task + ' without the sensors confirming it is clean?')) return;
   if (b.dataset.task) post('/api/task', { id: b.dataset.task, act: b.dataset.act, by: b.dataset.by }, 'task');
   else if (b.dataset.unassign && confirm('Remove sensor ' + b.dataset.unassign + ' from its agent?')) post('/api/unassign', { eui: b.dataset.unassign }, 'assign');
   else if (b.dataset.delwr && confirm('Delete washroom ' + b.dataset.delwr + '?')) post('/api/washroom/delete', { id: b.dataset.delwr }, 'wr');
@@ -232,32 +252,30 @@ document.addEventListener('click', function (e) {
 });
 document.addEventListener('change', function (e) {
   var el = e.target;
-  if (el.dataset.wr) {
-    var w = S.site.washrooms.filter(function (x) { return x.id === el.dataset.wr; })[0];
-    var names = [].map.call(document.querySelectorAll('input[data-wr="' + el.dataset.wr + '"]:checked'), function (c) { return c.value; });
-    post('/api/washroom', Object.assign({}, w, { cleaners: names }), 'wr');
-  } else if (el.dataset.wrf) {
-    var x = S.site.washrooms.filter(function (y) { return y.id === el.dataset.wrf; })[0], ch = {};
-    ch[el.dataset.f] = el.value;
-    post('/api/washroom', Object.assign({}, x, ch), 'wr');
-  } else if (el.name === 'model' && el.form && el.form.position) el.form.position.value = POS[el.value];
+  var id = el.dataset.wr || el.dataset.wrf;
+  if (id) {
+    var row = document.querySelector('tr[data-row="' + id + '"]'), val = function (f) { return row.querySelector('[data-f="' + f + '"]').value; };
+    var names = [].map.call(row.querySelectorAll('input[data-wr]:checked'), function (c) { return c.value; });
+    post('/api/washroom', { id: id, name: val('name'), gender: val('gender'), level: val('level'), cleaners: names }, 'wr');
+  } else if ((el.name === 'model' || el.name === 'washroom') && el.form && el.form.position) el.form.position.value = spot(el.form.model.value, el.form.washroom.value);
 });
 document.addEventListener('submit', function (e) {
   e.preventDefault();
   var f = e.target, v = Object.fromEntries(new FormData(f));
   if (f.dataset.assign != null) { if (f.dataset.assign) v.eui = f.dataset.assign; post('/api/assign', v, 'assign'); }
-  else if (f.id === 'addwr') post('/api/washroom', Object.assign(v, { cleaners: [] }), 'wr');
+  else if (f.id === 'addwr') post('/api/washroom', Object.assign(v, { cleaners: [], add: true }), 'wr');
   else if (f.id === 'addcl') post('/api/cleaner', v, 'cl');
 });
 
-function refresh() {
+function refresh(force) {
   return api('/api/state').then(function (s) {
+    if (s.error) { $('conn').textContent = s.error; return; }
     S = s;
     $('conn').innerHTML = '<b>●</b> live · ' + hm(s.now);
-    var setup = $('setup');
-    if (setup && setup.contains(document.activeElement) && document.activeElement !== document.body) return; // don't wipe a form being filled in
+    var a = document.activeElement, setup = $('setup');
+    if (!force && setup && setup.contains(a) && a.matches('input:not([type=checkbox]), select')) return; // don't wipe a form being filled in
     render();
-  }).catch(function () { $('conn').textContent = 'box offline, retrying…'; });
+  });
 }
 if (me) document.body.className = 'cleaner';
 refresh();
