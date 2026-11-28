@@ -84,11 +84,28 @@
       nav: { door: P(ox + 1.0, 6.1), out: P(ox + 1.0, 6.8) }, gateway: level === 0 };
   }
 
-  function buildLevels() {
-    return [0, 1].map(function (lv) {
-      var m = male('M' + (lv + 1), lv, 0.3), j = janitor(lv, 8.05), f = female('F' + (lv + 1), lv, 10.2);
-      return { idx: lv, name: 'Level ' + (lv + 1), short: 'L' + (lv + 1), W: LEVEL_W, washrooms: [m, f], janitor: j };
+  // spec: [{ no: 1, washrooms: [{ id, gender: 'M' | 'F' | 'U' }] }, ...] lowest level first. Default: the demo mall (M + F on 2 levels).
+  // Washrooms sit left to right with the janitor room after the first one. Unisex/OKU rooms use the cubicle-only layout.
+  function buildLevels(spec) {
+    spec = spec || [1, 2].map(function (n) { return { no: n, washrooms: [{ id: 'M' + n, gender: 'M' }, { id: 'F' + n, gender: 'F' }] }; });
+    var widest = 0;
+    var levels = spec.map(function (lv, idx) {
+      var x = 0.3, j = null, list = lv.washrooms.map(function (s, i) {
+        var w = (s.gender === 'M' ? male : female)(s.id, idx, x);
+        if (s.gender === 'U') { w.gender = 'U'; w.sign = 'TANDAS'; w.signEn = 'UNISEX / OKU'; }
+        w.levelNo = lv.no;
+        x += w.w + 0.15;
+        if (i === 0) { j = janitor(idx, x); x += j.w + 0.15; } else x += 0.15;
+        return w;
+      });
+      if (!j) j = janitor(idx, x);
+      var used = Math.max(x, j.ox + j.w + 0.3);
+      widest = Math.max(widest, used);
+      return { used: used, idx: idx, no: lv.no, name: 'Level ' + lv.no, short: 'L' + lv.no, washrooms: list, janitor: j };
     });
+    window.World.LEVEL_W = Math.max(widest, 10);
+    levels.forEach(function (L) { L.W = window.World.LEVEL_W; });
+    return levels;
   }
 
   // ---------- people appearance (Malaysian mall demographics) ----------
@@ -147,7 +164,12 @@
     return L;
   }
 
-  window.World = {
+  // Colour per washroom id: the demo's four keep theirs, any other id gets the next palette colour.
+  var PALETTE = ['#338ced', '#e76624', '#00a888', '#d28e05', '#9b6bdf', '#e0457b', '#4fb0c6', '#8fb339'], WR_HEX = {};
+  ['M1', 'F1', 'M2', 'F2'].forEach(function (id, i) { WR_HEX[id] = PALETTE[i]; });
+  WR_HEX = new Proxy(WR_HEX, { get: function (o, k) { if (typeof k === 'string' && !(k in o)) o[k] = PALETTE[Object.keys(o).length % PALETTE.length]; return o[k]; } });
+
+  window.World = { WR_HEX: WR_HEX,
     CONFIG: CONFIG, DOOR_REST: DOOR_REST, DEPTH: DEPTH, CORR: CORR, LEVEL_W: LEVEL_W,
     buildLevels: buildLevels, makeLook: makeLook, cleanerLook: cleanerLook
   };

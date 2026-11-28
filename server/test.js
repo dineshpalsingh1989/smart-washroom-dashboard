@@ -1,0 +1,105 @@
+/* Self-check: agent/manager lifecycle with a fake clock, then a real MQTT publish through the built-in broker. Run: node test.js */
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { WashroomAgent, Manager, minutesTo } from './agents.js';
+import { start, parseUplink, guessModel } from './index.js';
+import { mqttClient, uplink } from './demo.js';
+
+const MIN = 60e3;
+const site = {
+  tz: 8, ackMin: 10, cleanMin: 30,
+  thresholds: { nh3: 5, h2s: 0.2, tissueLow: 25, tissueFull: 80, usageClean: 10, battery: 20, rssi: -115 },
+  intervals: { VS350: 60, GS301: 300, WS201: 600 },
+  cleaners: [{ name: 'Ali' }, { name: 'Bala' }],
+  washrooms: [{ id: 'M1', name: 'L1 Male', gender: 'M', level: 1, cleaners: ['Ali'] }]
+};
+const mgr = new Manager(site, new DatabaseSync(':memory:'));
+const a = mgr.agents.M1 = new WashroomAgent(site.washrooms[0], site, mgr);
+const GS = { model: 'GS301', position: 'Pillar' }, WS = { model: 'WS201', position: 'Cubicle 1' }, VS = { model: 'VS350', position: 'Entrance' };
+let t = Date.UTC(2026, 10, 28, 4, 0);
+const air = (nh3) => a.uplink('G', GS, { battery: 99, temperature: 26, humidity: 60, nh3, h2s: 0.01 }, { rssi: -80 }, t);
+
+// trend helper
+assert.equal(Math.round(minutesTo([[0, 1], [MIN, 2], [2 * MIN, 3]], 5)), 2);
+assert.equal(minutesTo([[0, 3], [MIN, 2], [2 * MIN, 1]], 5), null);
+
+// odour -> task to the washroom's own cleaner
+air(1.0); assert.equal(mgr.activeTask('M1'), undefined);
+t += 5 * MIN; air(6.2);
+let task = mgr.activeTask('M1');
+assert.equal(task.cleaner, 'Ali'); assert.equal(task.status, 'assigned'); assert.equal(task.reasons[0].type, 'ODOUR');
+air(6.5); assert.equal(task.reasons.length, 1, 'same need is not duplicated');
+
+assert.equal(mgr.request(a, { type: 'ODOUR_RISING', detail: 'x', eui: null }, t), false, 'warning adds nothing once the real problem is known');
+
+// tissue warning joins the same visit, then upgrades in place when it really runs low
+mgr.request(a, { type: 'TISSUE_SOON', detail: 'soon', eui: 'W' }, t);
+a.uplink('W', WS, { battery: 90, distance: 120, remaining: 18 }, { rssi: -90 }, t);
+assert.equal(task.reasons.length, 2); assert.equal(task.reasons[1].type, 'TISSUE');
+
+// nobody responds -> escalated to the other cleaner
+t += 11 * MIN; mgr.tick(t);
+assert.equal(task.cleaner, 'Bala'); assert.equal(task.escalations, 1);
+
+// done but air still bad -> sent back
+mgr.action(task.id, 'accept', 'Bala', t); t += 5 * MIN; mgr.action(task.id, 'start', 'Bala', t); t += 10 * MIN;
+mgr.action(task.id, 'done', 'Bala', t);
+assert.equal(task.status, 'done');
+t += 5 * MIN; air(5.8);
+assert.equal(task.status, 'assigned'); assert.equal(task.attempts, 1);
+
+// redo -> fresh readings prove it -> verified and reported
+mgr.action(task.id, 'done', 'Bala', t); t += 5 * MIN; air(1.1);
+assert.equal(task.status, 'done', 'still waiting for the tissue reading');
+a.uplink('W', WS, { battery: 90, distance: 20, remaining: 98 }, { rssi: -90 }, t);
+assert.equal(task.status, 'verified');
+assert.match(mgr.reports[0].text, /verified clean/);
+assert.equal(mgr.summary(t).verifiedToday, 1);
+
+// usage: VS350 deltas across the uint16 wrap
+a.uplink('V', VS, { total_in: 65530, total_out: 65530 }, {}, t);
+a.uplink('V', VS, { total_in: 6, total_out: 2 }, {}, t + MIN);
+assert.equal(a.c.todayIn, 12); assert.equal(mgr.activeTask('M1').reasons[0].type, 'USAGE');
+a.uplink('V2', { model: 'VS350', position: 'Back door' }, { total_in: 40000, total_out: 40000 }, {}, t + MIN); a.uplink('V2', { model: 'VS350', position: 'Back door' }, { total_in: 40003, total_out: 40001 }, {}, t + 2 * MIN);
+assert.equal(a.c.todayIn, 15, 'a second door counter adds its own counts');
+
+// health: sensor goes silent -> reported once, then cleared
+t += 20 * MIN; a.tick(t); a.tick(t + MIN);
+assert.equal(mgr.reports.filter(x => /silent/.test(x.text) && x.text.includes('Cubicle 1')).length, 0, 'WS201 still within its 25 min window');
+assert.equal(mgr.reports.filter(x => /VS350 Entrance silent/.test(x.text)).length, 1);
+a.uplink('V', VS, { total_in: 7, total_out: 3 }, {}, t + 2 * MIN); a.tick(t + 2 * MIN);
+assert.match(mgr.reports[0].text, /fixed: VS350 Entrance/);
+
+// uplink parsing for the three common formats + model guess
+const b64 = Buffer.from([0x01, 0x75, 0x64, 0x03, 0x82, 0x3e, 0x00, 0x04, 0xd6, 0x45]).toString('base64');
+assert.equal(parseUplink({ devEUI: '24e1246b10000001', data: b64, fPort: 85 }).eui, '24E1246B10000001');
+assert.equal(parseUplink({ deviceInfo: { devEui: '24e1246b10000001' }, data: b64, rxInfo: [{ rssi: -70, snr: 8 }] }).snr, 8);
+assert.equal(parseUplink({ end_device_ids: { dev_eui: '24E1246B10000001' }, uplink_message: { frm_payload: b64, f_port: 85 } }).fPort, 85);
+assert.equal(parseUplink({ devEUI: 'nope', data: b64 }), null);
+assert.equal(guessModel([...Buffer.from(b64, 'base64')]), 'WS201');
+
+// end to end: fake gateway -> built-in broker -> discovered -> assigned -> agent reads it
+const dir = mkdtempSync(join(tmpdir(), 'wr-'));
+const box = await start({ mqttPort: 0, httpPort: 0, dataDir: dir, env: { MQTT_USER: 'gw', MQTT_PASS: 'pw' } });
+await assert.rejects(mqttClient('127.0.0.1', box.mqttPort, { user: 'gw', pass: 'wrong' }));
+const gw = await mqttClient('127.0.0.1', box.mqttPort, { user: 'gw', pass: 'pw' });
+const api = async (p, body) => (await fetch(`http://127.0.0.1:${box.httpPort}${p}`, body ? { method: 'POST', body: JSON.stringify(body) } : {})).json();
+const wait = () => new Promise(r => setTimeout(r, 150));
+await gw.publish('up', uplink('24E1245A30000009', 'GS301', { battery: 97, temperature: 25, humidity: 60, nh3: 7.5, h2s: 0.01 })); await wait();
+let st = await api('/api/state');
+assert.equal(st.discovered['24E1245A30000009'].guess, 'GS301');
+assert.equal((await api('/api/assign', { eui: '24E1245A30000009', model: 'GS301', washroom: 'F1', position: 'Pillar' })).ok, true);
+assert.match((await api('/api/assign', { eui: 'x', model: 'GS301', washroom: 'F1' })).error, /16 hex/);
+await gw.publish('up', uplink('24E1245A30000009', 'GS301', { battery: 97, temperature: 25, humidity: 60, nh3: 7.5, h2s: 0.01 })); await wait();
+st = await api('/api/state');
+const f1 = st.agents.find(x => x.id === 'F1');
+assert.equal(f1.air.nh3, 7.5); assert.equal(f1.state, 'cleaning');
+assert.equal(st.tasks[0].cleaner, 'Siti Aminah');
+assert.equal((await fetch(`http://127.0.0.1:${box.httpPort}/server/index.js`)).status, 404, 'server code is not served');
+assert.equal((await fetch(`http://127.0.0.1:${box.httpPort}/`)).status, 200);
+gw.end(); await box.close(); rmSync(dir, { recursive: true, force: true });
+
+console.log('all checks passed');

@@ -109,7 +109,7 @@
     var order = { M: ['VS', 'WS0', 'GS', 'WS1', 'WS2'], F: ['VS', 'GS', 'WS0', 'WS1', 'WS2', 'WS3', 'WS4'] };
     var tag = 1;
     S.washrooms.forEach(function (w) {
-      order[w.gender].forEach(function (code) {
+      order[w.gender === 'M' ? 'M' : 'F'].forEach(function (code) {
         var model = code === 'VS' ? 'VS350' : code === 'GS' ? 'GS301' : 'WS201';
         var d = { id: 'PSENSOR-' + String(tag++).padStart(3, '0'), model: model, wr: w, devEUI: prefix[model] + hex(7), interval: C.intervals[model], fCnt: 0 };
         if (model === 'WS201') {
@@ -157,6 +157,7 @@
   function envRH(w, T) { return clamp(57.5 + 3 * Math.sin((T.hf - 4) / 24 * 2 * Math.PI) + w.env.rhBoost, 35, 92); }
 
   function uplink(d, kind) {
+    if (S.live) return; // live mode: readings come from the real sensors (js/live.js)
     var w = d.wr, T = tod(S.t), r;
     if (d.model === 'VS350') {
       r = { battery: Math.round(d.battery), temperature: r1(envTemp(w, T) + 0.7 + gauss() * 0.08), total_in: d.vs.totalIn, total_out: d.vs.totalOut, period_in: d.vs.periodIn, period_out: d.vs.periodOut };
@@ -221,7 +222,7 @@
   }
 
   function spawnVisitor(w) {
-    var p = newPerson('visitor', w.level, World.makeLook(R, w.gender, 'adult'));
+    var p = newPerson('visitor', w.level, World.makeLook(R, w.gender === 'U' ? (R() < 0.5 ? 'M' : 'F') : w.gender, 'adult'));
     var left = R() < 0.5;
     p.x = left ? -0.6 : World.LEVEL_W + 0.6; p.y = 6.9 + R() * 1.9;
     p.exitX = R() < 0.5 ? -0.8 : World.LEVEL_W + 0.8; p.exitLane = 6.9 + R() * 1.9;
@@ -230,7 +231,7 @@
     setPath(p, [P(n.out.x + (R() - 0.5) * 0.3, n.out.y + 0.15), n.door, n.vest, n.gap, n.pre]);
     S.people.push(p);
     if (R() < 0.07) {
-      var ch = newPerson('child', w.level, World.makeLook(R, w.gender, 'child'));
+      var ch = newPerson('child', w.level, World.makeLook(R, p.look.gender, 'child'));
       ch.parent = p; p.child = ch; ch.x = p.x; ch.y = p.y + 0.3; p.speed = Math.min(p.speed, 1.05);
       S.people.push(ch);
     }
@@ -380,12 +381,14 @@
 
   // ---------------- cleaners ----------------
   function makeCleaners() {
-    var perLevel = [0, 0];
+    var perLevel = {};
     C.cleaners.forEach(function (c) {
+      if (!S.levels[c[1]]) return;
       var lv = c[1], J = S.levels[lv].janitor;
       var p = newPerson('cleaner', lv, World.cleanerLook(c[2], R));
       p.name = c[0]; p.speed = 1.15;
-      p.home = P(J.home.x - 0.35 + perLevel[lv]++ * 0.7, J.home.y);
+      perLevel[lv] = (perLevel[lv] || 0) + 1;
+      p.home = P(J.home.x + [-0.35, 0.35, 0][(perLevel[lv] - 1) % 3], J.home.y + (perLevel[lv] === 3 ? 0.6 : 0));
       p.x = p.home.x; p.y = p.home.y; p.state = 'idle'; p.act = 'idle'; p.face = 'S';
       S.cleaners.push(p); S.people.push(p);
     });
@@ -408,29 +411,36 @@
   function signSpot(w) { return P(w.nav.out.x + (w.gender === 'M' ? 0.85 : -0.85), 6.45); }
 
   function dispatch() {
+    if (S.live) return; // live mode: cleaners are sent when the real cleaner accepts (js/live.js)
     var open = Platform.orders.filter(function (o) { return o.status === 'Open' && S.t >= o.ackAt; });
-    for (var i = open.length - 1; i >= 0; i--) {
-      var o = open[i];
-      var cl = S.cleaners.filter(function (c) { return c.lvl === o.wr.level && c.job && c.job.w === o.wr && /toSite|enterSite|work/.test(c.state); })[0] ||
-               S.cleaners.filter(function (c) { return c.lvl === o.wr.level && c.state === 'idle'; })[0];
-      if (!cl) continue;
-      o.cleaner = cl.name; o.tDispatched = S.t;
-      if (cl.job && cl.job.w === o.wr) {
-        var onSite = cl.state === 'work';
-        cl.job.orders.push(o); addSteps(cl.job, o, onSite && cl.sub !== 'next');
-        if (onSite) {
-          if (cl.job.mop) { o.wr.wetSign = signSpot(o.wr); o.wr.env.cleaning = true; }
-          o.tOnSite = S.t; Platform.update(o, 'In progress');
-        } else Platform.update(o, 'Dispatched');
-        continue;
-      }
-      Platform.update(o, 'Dispatched');
-      cl.job = { w: o.wr, orders: [o], steps: [], si: 0, mop: false };
-      addSteps(cl.job, o, false);
-      var J = S.levels[cl.lvl].janitor, cs = cartSpot(o.wr);
-      setPath(cl, [J.nav.door, J.nav.out, P(cs.x, 6.85)]);
-      cl.state = 'toSite'; cl.act = 'walk'; cl.cart = true;
+    for (var i = open.length - 1; i >= 0; i--) sendCleaner(open[i]);
+  }
+
+  // Send a cleaner for this order: the named one if on that level, else one already there, else an idle one. Returns false if nobody is free.
+  function sendCleaner(o, name) {
+    var onLevel = function (c) { return c.lvl === o.wr.level; }, here = function (c) { return c.job && c.job.w === o.wr && /toSite|enterSite|work/.test(c.state); };
+    var cl = S.cleaners.filter(function (c) { return onLevel(c) && c.name === name && (c.state === 'idle' || here(c)); })[0] ||
+             S.cleaners.filter(function (c) { return onLevel(c) && here(c); })[0] ||
+             S.cleaners.filter(function (c) { return onLevel(c) && c.state === 'idle'; })[0];
+    if (!cl) return false;
+    if (name) cl.name = name; // live mode: the figure takes the real cleaner's name
+    o.cleaner = cl.name; o.tDispatched = S.t;
+    if (cl.job && cl.job.w === o.wr) {
+      var onSite = cl.state === 'work';
+      cl.job.orders.push(o); addSteps(cl.job, o, onSite && cl.sub !== 'next');
+      if (onSite) {
+        if (cl.job.mop) { o.wr.wetSign = signSpot(o.wr); o.wr.env.cleaning = true; }
+        o.tOnSite = S.t; Platform.update(o, 'In progress');
+      } else Platform.update(o, 'Dispatched');
+      return true;
     }
+    Platform.update(o, 'Dispatched');
+    cl.job = { w: o.wr, orders: [o], steps: [], si: 0, mop: false };
+    addSteps(cl.job, o, false);
+    var J = S.levels[cl.lvl].janitor, cs = cartSpot(o.wr);
+    setPath(cl, [J.nav.door, J.nav.out, P(cs.x, 6.85)]);
+    cl.state = 'toSite'; cl.act = 'walk'; cl.cart = true;
+    return true;
   }
 
   function cleaner(p, dt) {
@@ -519,7 +529,7 @@
     var T = tod(S.t);
     for (var i = 0; i < S.washrooms.length; i++) {
       var w = S.washrooms[i];
-      if (R() < arrivalRate(w, T) / 60 * dt && w.queueList.length < 6) spawnVisitor(w); // long queue: shoppers go elsewhere
+      if (!S.live && R() < arrivalRate(w, T) / 60 * dt && w.queueList.length < 6) spawnVisitor(w); // live mode: visitors follow the real VS350 counts // long queue: shoppers go elsewhere
       var e = w.env, tn = e.cleaning ? 300 : 1800, th = e.cleaning ? 200 : 900;
       e.nh3 = e.nh3b + (e.nh3 - e.nh3b) * Math.exp(-dt / tn);
       e.h2s = e.h2sb + (e.h2s - e.h2sb) * Math.exp(-dt / th);
@@ -558,7 +568,7 @@
 
   function init(opts) {
     R = mulberry32(opts.seed || 20261127);
-    S.levels = World.buildLevels();
+    S.levels = World.buildLevels(opts.layout);
     S.washrooms = [];
     S.levels.forEach(function (L) { L.washrooms.forEach(function (w) { S.washrooms.push(w); }); });
     S.washrooms.forEach(function (w) {
@@ -572,7 +582,8 @@
     Platform.init();
 
     var start = opts.startT, open = mytMidnight(start) + C.mallOpen * HOUR_MS;
-    var t0 = start > open ? open : start;
+    S.live = !!opts.live;
+    var t0 = start > open && !S.live ? open : start;
     S.t = t0; S.startT = start;
     Platform.day = tod(t0).day;
     seedDevices(t0);
@@ -583,5 +594,5 @@
     S.ffMs = performance.now() - t1;
   }
 
-  window.Sim = { S: S, Platform: Platform, init: init, advance: advance, tod: tod, mytMidnight: mytMidnight, curve: curve, wsMeasure: wsMeasure };
+  window.Sim = { S: S, Platform: Platform, init: init, spawnVisitor: spawnVisitor, sendCleaner: sendCleaner, advance: advance, tod: tod, mytMidnight: mytMidnight, curve: curve, wsMeasure: wsMeasure };
 })();

@@ -7,10 +7,9 @@
   function writeDiag(extra) { var el = $('__diag'); if (el) el.textContent = JSON.stringify(Object.assign({}, diag, extra || {})); }
 
   var qs = new URLSearchParams(location.search);
+  var WR_HEX = World.WR_HEX, WR_COL = WR_HEX; // per-washroom colours (any number of washrooms)
   var speed = qs.has('speed') ? +qs.get('speed') : 1;
   if (C.speeds.indexOf(speed) < 0) speed = 1;
-  var WR_COL = { M1: 'var(--s1)', F1: 'var(--s2)', M2: 'var(--s3)', F2: 'var(--s4)' };
-  var WR_HEX = { M1: '#338ced', F1: '#e76624', M2: '#00a888', F2: '#d28e05' };
   var PHOTOS = {
     GS301: [['assets/gs301-pillar.jpg', 'GS301 on the vanity pillar'], ['assets/gs301-cubicles.jpg', 'Mounted between cubicles']],
     WS201: [['assets/ws201-dispenser.jpg', 'WS201 inside the jumbo-roll dispenser'], ['assets/ws201-label.jpg', 'Asset label for tracking']],
@@ -48,19 +47,24 @@
     var now = Date.now(), mid = Sim.mytMidnight(now), t = qs.get('t');
     if (t && /^\d{1,2}:\d{2}$/.test(t)) { var p = t.split(':'); return mid + (+p[0]) * 3600e3 + (+p[1]) * 60e3; }
     var hf = Sim.tod(now).hf;
-    if (t === 'live' || (hf >= C.mallOpen && hf < C.mallClose - 0.25)) return now;
+    if (t === 'live' || qs.has('live') || (hf >= C.mallOpen && hf < C.mallClose - 0.25)) return now;
     var d = C.demoStart.split(':');
     return mid + (+d[0]) * 3600e3 + (+d[1]) * 60e3;
   }
 
   function boot() {
-    Sim.init({ seed: +(qs.get('seed') || 20261127), startT: startTime() });
+    Sim.init({ seed: +(qs.get('seed') || 20261127), startT: startTime(), live: qs.has('live'), layout: window.liveLayout });
     if (qs.has('selftest')) { diag.selftest = MSCodec.selfTest(); console.log('[selftest]', diag.selftest.ok ? 'PASS' : 'FAIL', diag.selftest.results); }
     $('loading').remove();
     Render.init($('scene'));
     buildSpeed(); buildKpis(); buildCards(); buildCharts();
     wireScene(); wireNet(); wireDrawer();
-    if (/^(ALL|L1|L2)$/.test(qs.get('view') || '')) setView(qs.get('view'));
+    $('views').innerHTML = '<button role="tab" data-v="ALL" aria-selected="true">' + (Sim.S.levels.length > 1 ? 'All levels' : 'Whole floor') + '</button>' +
+      (Sim.S.levels.length > 1 ? Sim.S.levels.map(function (L) { return '<button role="tab" data-v="' + L.short + '" aria-selected="false">' + L.name + '</button>'; }).join('') : '');
+    [].forEach.call($('views').children, function (b) { b.onclick = function () { setView(b.dataset.v); }; });
+    if (Sim.S.levels.some(function (L) { return L.short === qs.get('view'); })) setView(qs.get('view'));
+    var nWr = Sim.S.washrooms.length, sub = document.querySelector('.brand .sub');
+    if (sub) sub.textContent = C.city + ' · ' + nWr + ' washroom' + (nWr === 1 ? '' : 's') + ' · ' + Sim.S.devices.length + ' Milesight sensors (GS301 · WS201 · VS350) · LoRaWAN AS923';
     Office.init($('officeCv'), $('scene'), openScreen);
     setMode(qs.get('mode') === 'live' ? 'live' : 'data');
     if (SCREENS[qs.get('screen')]) openScreen(qs.get('screen'));
@@ -161,7 +165,7 @@
     $('cards').innerHTML = Sim.S.washrooms.map(function (w) {
       var g = w.gender;
       return '<article class="wr" data-wr="' + w.id + '" tabindex="0" aria-label="Washroom ' + w.id + '">' +
-        '<div class="wr-h"><span class="gic ' + g.toLowerCase() + '">' + gIcon(g) + '</span><b>' + w.id + '</b><span class="sub">Level ' + (w.level + 1) + ' · ' + w.sign + ' / ' + w.signEn + '</span><span class="st" data-k="st">–</span></div>' +
+        '<div class="wr-h"><span class="gic ' + g.toLowerCase() + '">' + gIcon(g) + '</span><b>' + w.id + '</b><span class="sub">Level ' + w.levelNo + ' · ' + w.sign + ' / ' + w.signEn + '</span><span class="st" data-k="st">–</span></div>' +
         '<div class="wr-b"><div class="big"><div class="v" data-k="in">0</div><div class="l">inside now</div></div>' +
         '<div class="kv"><span>In / Out today</span><b data-k="io">–</b></div>' +
         '<div class="kv"><span>NH₃ · H₂S</span><b data-k="air">–</b></div>' +
@@ -204,7 +208,6 @@
     [].forEach.call($('views').children, function (b) { b.setAttribute('aria-selected', String(b.dataset.v === v)); });
   }
   function wireScene() {
-    [].forEach.call($('views').children, function (b) { b.onclick = function () { setView(b.dataset.v); }; });
     var cv = $('scene'), tip = $('tip');
     cv.addEventListener('mousemove', function (e) {
       var r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, d = Render.pick(x, y);
@@ -281,7 +284,7 @@
     var d = up.dev, el = document.createElement('div');
     el.className = 'up' + (up.kind === 'threshold' ? ' thr' : '');
     el.innerHTML = '<div class="r1"><time>' + hms(up.t) + '</time><span class="mb ' + d.model + '">' + d.model + '</span><span class="tag">' + d.id + '</span><span class="wrb">' + d.wr.id +
-      (up.kind === 'threshold' ? ' · <span class="thrl">threshold report</span>' : '') + '</span><span class="meta">fCnt ' + up.fCnt + ' · ' + up.rssi + ' dBm / ' + up.snr + ' dB · SF' + up.sf + ' · ' + up.freq.toFixed(1) + '</span></div>' +
+      (up.kind === 'threshold' ? ' · <span class="thrl">threshold report</span>' : '') + '</span><span class="meta">fCnt ' + up.fCnt + ' · ' + up.rssi + ' dBm / ' + up.snr + ' dB · SF' + up.sf + ' · ' + (up.freq ? up.freq.toFixed(1) : '–') + '</span></div>' +
       '<div class="hex">' + hexHtml(up) + '</div><div class="sum">' + summary(d.model, up.decoded) + '</div>';
     el.onclick = function (e) {
       if (e.target.closest('pre')) return;
@@ -294,7 +297,7 @@
   function b64(bytes) { return btoa(String.fromCharCode.apply(null, bytes)); }
   function event(up) {
     var d = up.dev;
-    return { time: new Date(up.t).toISOString(), deviceInfo: { deviceName: d.id, devEui: d.devEUI.toLowerCase(), deviceProfileName: 'Milesight ' + d.model, tags: { washroom: d.wr.id, level: 'L' + (d.wr.level + 1) } },
+    return { time: new Date(up.t).toISOString(), deviceInfo: { deviceName: d.id, devEui: d.devEUI.toLowerCase(), deviceProfileName: 'Milesight ' + d.model, tags: { washroom: d.wr.id, level: 'L' + d.wr.levelNo } },
       fCnt: up.fCnt, fPort: up.fPort, data: b64(up.bytes), object: up.decoded,
       rxInfo: [{ gatewayId: C.gateway.eui.toLowerCase(), rssi: up.rssi, snr: up.snr, location: {} }],
       txInfo: { frequency: Math.round(up.freq * 1e6), modulation: { lora: { bandwidth: 125000, spreadingFactor: up.sf, codeRate: 'CR_4_5' } } } };
@@ -355,7 +358,7 @@
     var low = w.devices.filter(function (d) { return d.model === 'WS201' && W.tissue[d.id] < th.tissueLow; }).length;
     var st = cleaning ? ['info', 'Cleaning in progress'] : air === 'bad' ? ['bad', 'Odour alert'] : low ? ['warn', 'Refill needed'] : ['ok', 'All good'];
     $('wrIcon').className = 'gic ' + w.gender.toLowerCase(); $('wrIcon').innerHTML = gIcon(w.gender, 16);
-    $('wrTitle').textContent = w.id; $('wrSub').textContent = 'Level ' + (w.level + 1) + ' · ' + w.sign + ' / ' + w.signEn + ' · ' + hms(Sim.S.t) + ' MYT';
+    $('wrTitle').textContent = w.id; $('wrSub').textContent = 'Level ' + w.levelNo + ' · ' + w.sign + ' / ' + w.signEn + ' · ' + hms(Sim.S.t) + ' MYT';
     $('wrSt').className = 'st ' + st[0]; $('wrSt').textContent = st[1];
     var vals = {
       inside: [inside, 'VS350 in − out'],
@@ -418,7 +421,7 @@
       '<dt>Report interval</dt><dd>' + (d.interval >= 60 ? d.interval / 60 + ' min' : d.interval + ' s') + (d.model === 'WS201' ? ' + immediate report below ' + C.thresholds.tissueLow + '%' : '') + '</dd>' +
       '<dt>Battery</dt><dd>' + Math.round(d.battery) + '%</dd>' +
       '<dt>Last uplink</dt><dd>' + (up ? hms(up.t) + ' (' + ago(up.t) + ') · fCnt ' + up.fCnt : '–') + '</dd>' +
-      '<dt>Radio</dt><dd>' + (up ? up.rssi + ' dBm · SNR ' + up.snr + ' dB · SF' + up.sf + 'BW125 · ' + up.freq.toFixed(1) + ' MHz' : '–') + '</dd></dl>';
+      '<dt>Radio</dt><dd>' + (up ? up.rssi + ' dBm · SNR ' + up.snr + ' dB · SF' + up.sf + 'BW125 · ' + (up.freq ? up.freq.toFixed(1) + ' MHz' : '–') : '–') + '</dd></dl>';
     if (v) {
       html += '<h4>Latest reading</h4><div class="vals">' + Object.keys(v).map(function (k) { return '<div><span>' + k + '</span><b>' + v[k] + '</b> ' + (UNITS[k] || '') + '</div>'; }).join('') + '</div>';
       html += '<h4>' + (d.model === 'VS350' ? 'People in per report' : d.model === 'GS301' ? 'NH₃ (ppm)' : 'Remaining tissue (%)') + ' · last ' + Math.min(st.series.length, 120) + ' reports</h4>' + spark(st.series.slice(-120), d.model === 'GS301' ? C.thresholds.nh3 : d.model === 'WS201' ? C.thresholds.tissueLow : null);
@@ -568,5 +571,6 @@
   function toast(o) { pushToast(o.type, TYPE[o.type][0] + ' — ' + o.wr.id + ' (' + o.wr.sign.toLowerCase().replace(/\b\w/g, function (c) { return c.toUpperCase(); }) + ')', esc(o.detail) + ' · ' + o.id); }
   function toastResolved(o) { pushToast('ok', 'Resolved — ' + o.wr.id, TYPE[o.type][0] + ' handled by ' + o.cleaner + ' in ' + dur(o.tResolved - o.tCreated)); }
 
-  setTimeout(function () { try { boot(); } catch (e) { diag.errors.push('boot: ' + e.message + ' ' + (e.stack || '').split('\n')[1]); writeDiag(); throw e; } }, 30);
+  // live mode waits for the box's floor plan (window.liveSetup, js/live.js)
+  setTimeout(function () { (window.liveSetup || Promise.resolve()).then(function () { try { boot(); } catch (e) { diag.errors.push('boot: ' + e.message + ' ' + (e.stack || '').split('\n')[1]); writeDiag(); throw e; } }); }, 30);
 })();

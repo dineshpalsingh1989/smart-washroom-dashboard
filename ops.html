@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Washroom Agents</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0a0f15; --panel: #111923; --panel-2: #0d141c; --line: #1e2a37; --line-2: #2a3a4b;
+  --text: #e3ebf5; --muted: #93a4b8; --dim: #6a7c91; --accent: #35c6f4;
+  --male: #338ced; --female: #e24d8b; --good: #53c556; --warn: #fbb315; --bad: #ff6b6b;
+  --mono: "Cascadia Code", Consolas, ui-monospace, monospace;
+  --sans: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.45 var(--sans); }
+button, select, input { font: inherit; color: inherit; }
+button { cursor: pointer; background: #17324a; border: 1px solid #24506f; border-radius: 7px; padding: 5px 10px; font-weight: 600; }
+button:hover { background: #1d4161; }
+button.ghost { background: transparent; border-color: var(--line-2); color: var(--muted); }
+button.go { background: #134a2a; border-color: #23713f; }
+input, select { background: var(--panel-2); border: 1px solid var(--line-2); border-radius: 7px; padding: 5px 8px; min-width: 0; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+header { display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: linear-gradient(180deg, #0f1823, #0b121a); flex-wrap: wrap; }
+header h1 { margin: 0; font-size: 17px; font-weight: 650; }
+header .sub { color: var(--muted); font-size: 12px; }
+header nav { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+header a { color: var(--accent); text-decoration: none; font-size: 12px; }
+.conn { font-size: 12px; color: var(--muted); }
+.conn b { color: var(--good); }
+main { padding: 12px 16px 24px; display: grid; gap: 14px; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 0 0 8px; font-weight: 650; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-width: 0; }
+.row2 { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 14px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.kpi { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+.kpi .l { color: var(--muted); font-size: 11.5px; }
+.kpi .v { font-size: 21px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.feed { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow: auto; }
+.feed li { padding: 5px 0; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 48px 34px 1fr; gap: 8px; align-items: baseline; }
+.feed .tm { color: var(--dim); font: 12px var(--mono); }
+.tag { font-size: 10.5px; font-weight: 700; padding: 1px 5px; border-radius: 4px; background: #1b2a3a; color: var(--muted); text-align: center; }
+.k-done { color: var(--good); } .k-escalation { color: var(--bad); } .k-health { color: var(--warn); } .k-task { color: var(--accent); }
+.agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; }
+.agent { border-left: 4px solid var(--good); }
+.agent.cleaning { border-left-color: var(--warn); } .agent.verifying { border-left-color: var(--accent); } .agent.attention { border-left-color: var(--bad); }
+.agent .hd { display: flex; align-items: center; gap: 8px; }
+.agent .hd b { font-size: 15px; }
+.g { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; }
+.g.M { background: #12304f; color: #8cc0ff; } .g.F { background: #4a1630; color: #ffa3c8; } .g.U { background: #2a2a3a; color: #c8c8ff; }
+.state { margin-left: auto; font-size: 11.5px; font-weight: 700; text-transform: uppercase; }
+.state.ok { color: var(--good); } .state.cleaning { color: var(--warn); } .state.verifying { color: var(--accent); } .state.attention { color: var(--bad); }
+.doing { margin: 6px 0 8px; padding: 6px 8px; background: var(--panel-2); border-radius: 6px; }
+.nums { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 8px; }
+.nums div { background: var(--panel-2); border-radius: 6px; padding: 4px 6px; }
+.nums span { display: block; color: var(--dim); font-size: 11px; }
+.nums b { font-variant-numeric: tabular-nums; }
+table { width: 100%; border-collapse: collapse; }
+td, th { text-align: left; padding: 4px 4px; border-bottom: 1px solid var(--line); font-size: 12px; vertical-align: middle; }
+th { color: var(--dim); font-weight: 600; }
+.mono { font-family: var(--mono); font-size: 11.5px; }
+.old { color: var(--bad); }
+.think { list-style: none; padding: 0; margin: 8px 0 0; max-height: 150px; overflow: auto; color: var(--muted); font-size: 12px; }
+.think li { padding: 2px 0; }
+.think li::before { content: "› "; color: var(--accent); }
+.chips { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+.chip { font-size: 11px; background: #18283a; border-radius: 999px; padding: 1px 8px; color: var(--muted); }
+.task { overflow-wrap: anywhere; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.task .acts { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: end; }
+.st-assigned { color: var(--bad); } .st-accepted, .st-cleaning { color: var(--warn); } .st-done { color: var(--accent); } .st-verified { color: var(--good); }
+form.line { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+.err { color: var(--bad); font-size: 12px; min-height: 16px; }
+.hint { color: var(--dim); font-size: 12px; }
+details summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+/* cleaner phone view */
+body.cleaner main { max-width: 520px; margin: 0 auto; }
+body.cleaner .task { grid-template-columns: 1fr; }
+body.cleaner .task .acts { justify-content: start; }
+body.cleaner .task button { padding: 12px 18px; font-size: 15px; }
+@media (max-width: 900px) { .row2 { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Washroom Agents</h1>
+    <div class="sub" id="sub">Manager + one agent per washroom, live from the built-in MQTT broker</div>
+  </div>
+  <nav>
+    <span class="conn" id="conn">connecting…</span>
+    <a href="index.html?live=1">Live floor &amp; Data centre ↗</a>
+  </nav>
+</header>
+<main id="app"></main>
+
+<script>
+'use strict';
+var me = new URLSearchParams(location.search).get('cleaner');
+var S = null, setupSig = '', err = {};
+var LABEL = { ODOUR: 'Bad odour', ODOUR_RISING: 'Odour rising', TISSUE: 'Tissue low', TISSUE_SOON: 'Tissue running out', USAGE: 'Heavy use' };
+var POS = { VS350: 'Entrance ceiling', GS301: 'Pillar', WS201: 'Cubicle 1' };
+
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
+function hm(t) { return t ? new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '–'; }
+function ago(t) { var s = Math.round((S.now - t) / 1000); return s < 90 ? s + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : Math.round(s / 3600) + ' h'; }
+function $(id) { return document.getElementById(id); }
+function api(path, body) {
+  return fetch(path, body ? { method: 'POST', body: JSON.stringify(body) } : {}).then(function (r) { return r.json(); });
+}
+function post(path, body, key) {
+  return api(path, body).then(function (r) { err[key] = r.error || ''; setupSig = ''; return refresh(); });
+}
+
+function reading(s) {
+  var d = s.data || {};
+  if (s.model === 'GS301') return 'NH₃ ' + d.nh3 + ' · H₂S ' + d.h2s + ' ppm';
+  if (s.model === 'WS201') return 'Tissue ' + d.remaining + '%';
+  if (s.model === 'VS350') return 'Total in ' + d.total_in + ' / out ' + d.total_out;
+  return '';
+}
+
+function taskHtml(t, forCleaner) {
+  var open = ['assigned', 'accepted', 'cleaning'].indexOf(t.status) >= 0, b = '';
+  if (open) {
+    var by = forCleaner ? me : t.cleaner;
+    if (t.status === 'assigned') b += '<button data-task="' + esc(t.id) + '" data-act="accept" data-by="' + esc(by) + '">Accept</button>';
+    if (t.status !== 'cleaning') b += '<button data-task="' + esc(t.id) + '" data-act="start" data-by="' + esc(by) + '">Start cleaning</button>';
+    b += '<button class="go" data-task="' + esc(t.id) + '" data-act="done" data-by="' + esc(by) + '">Done</button>';
+  }
+  var last = t.history[t.history.length - 1] || {};
+  return '<div class="task"><div><b>' + esc(t.wrName) + '</b> <span class="mono">' + esc(t.id) + '</span> · <b class="st-' + esc(t.status) + '">' +
+    (t.status === 'done' ? 'agent verifying' : esc(t.status)) + '</b>' + (t.attempts ? ' · recheck ×' + t.attempts : '') + (t.escalations ? ' · escalated ×' + t.escalations : '') +
+    '<div>' + t.reasons.map(function (x) { return esc(LABEL[x.type] + ': ' + x.detail); }).join('<br>') + '</div>' +
+    '<div class="hint">' + esc(t.cleaner || 'no cleaner') + ' · opened ' + hm(t.tCreated) + (last.note ? ' · ' + esc(last.note) : '') + '</div></div>' +
+    '<div class="acts">' + b + '</div></div>';
+}
+
+function renderCleaner() {
+  var mine = S.tasks.filter(function (t) { return t.cleaner === me && t.status !== 'verified'; });
+  var doneToday = S.manager.summary.byCleaner.filter(function (c) { return c.name === me; })[0];
+  $('app').innerHTML = '<section class="panel"><h2>' + esc(me) + ' · my jobs</h2>' +
+    (mine.length ? mine.map(function (t) { return taskHtml(t, true); }).join('') : '<p class="hint">No jobs right now. The agents will send one when a washroom needs you.</p>') +
+    '<p class="hint">Done today: ' + (doneToday ? doneToday.done : 0) + '. After you press Done, the agent checks the sensors before closing the job.</p></section>';
+}
+
+function render() {
+  if (me) return renderCleaner();
+  var m = S.manager.summary;
+  var k = [['Visitors today', m.visitorsToday], ['Tasks today', m.tasksToday], ['Open now', m.open], ['Verified clean', m.verifiedToday],
+    ['Avg response', m.avgResponseMin == null ? '–' : m.avgResponseMin + ' min'], ['Avg cleaning', m.avgCleanMin == null ? '–' : m.avgCleanMin + ' min'],
+    ['First-time right', m.firstTimeRight == null ? '–' : m.firstTimeRight + '%'], ['Escalations', m.escalations]];
+  var html = '<div class="row2"><section class="panel"><h2>Manager agent</h2><div class="kpis">' +
+    k.map(function (x) { return '<div class="kpi"><div class="l">' + x[0] + '</div><div class="v">' + x[1] + '</div></div>'; }).join('') + '</div>' +
+    '<h2 style="margin-top:12px">Cleaners</h2><div class="chips">' + m.byCleaner.map(function (c) {
+      return '<a class="chip" href="?cleaner=' + encodeURIComponent(c.name) + '" title="Open this cleaner\'s phone view">' + esc(c.name) + ' · ' + c.active + ' active · ' + c.done + ' done</a>';
+    }).join('') + '</div></section>' +
+    '<section class="panel"><h2>Reports to manager</h2><ul class="feed">' + (S.manager.reports.length ? S.manager.reports.map(function (r) {
+      return '<li><span class="tm">' + hm(r.t) + '</span><span class="tag">' + esc(r.wr) + '</span><span class="k-' + esc(r.kind) + '">' + esc(r.text) + '</span></li>';
+    }).join('') : '<li class="hint">No reports yet.</li>') + '</ul></section></div>';
+
+  html += '<section><h2>Washroom agents</h2><div class="agents">' + S.agents.map(function (a) {
+    return '<div class="panel agent ' + a.state + '"><div class="hd"><b>' + esc(a.name) + '</b><span class="g ' + esc(a.gender) + '">' + esc(a.id) + '</span>' +
+      '<span class="state ' + a.state + '">' + a.state + '</span></div>' +
+      '<div class="doing">' + esc(a.doing) + '</div>' +
+      '<div class="nums"><div><span>Visitors</span><b>' + a.visitorsToday + '</b></div><div><span>Inside</span><b>' + a.insideNow + '</b></div>' +
+      '<div><span>Since clean</span><b>' + a.sinceClean + '</b></div><div><span>NH₃ ppm</span><b>' + (a.air ? a.air.nh3 : '–') + '</b></div></div>' +
+      (a.sensors.length ? '<table><tr><th>Sensor</th><th>Reading</th><th>Seen</th><th></th></tr>' + a.sensors.map(function (s) {
+        var late = S.now - s.t > 2.5 * (S.site.intervals[s.model] || 600) * 1000;
+        return '<tr><td><b>' + s.model + '</b> ' + esc(s.position) + '<div class="mono hint">' + esc(s.eui) + '</div></td><td>' + esc(reading(s)) +
+          (s.data.battery != null ? '<div class="hint">🔋 ' + s.data.battery + '%' + (s.rssi != null ? ' · ' + s.rssi + ' dBm' : '') + '</div>' : '') +
+          '</td><td class="' + (late ? 'old' : '') + '">' + ago(s.t) + '</td><td><button class="ghost" data-unassign="' + esc(s.eui) + '" title="Remove from this agent">✕</button></td></tr>';
+      }).join('') + '</table>' : '<p class="hint">No sensors yet. Assign one below.</p>') +
+      '<div class="chips">' + (a.cleaners.length ? a.cleaners.map(function (n) { return '<span class="chip">🧹 ' + esc(n) + '</span>'; }).join('') : '<span class="chip">no cleaner assigned</span>') + '</div>' +
+      '<ul class="think">' + a.log.map(function (l) { return '<li><span class="mono hint">' + hm(l.t) + '</span> ' + esc(l.text) + '</li>'; }).join('') + '</ul></div>';
+  }).join('') + '</div></section>';
+
+  var open = S.tasks.filter(function (t) { return t.status !== 'verified'; }), closed = S.tasks.filter(function (t) { return t.status === 'verified'; }).slice(0, 8);
+  html += '<section class="panel"><h2>Cleaning tasks</h2>' + (open.length ? open.map(function (t) { return taskHtml(t); }).join('') : '<p class="hint">No open tasks.</p>') +
+    (closed.length ? '<details><summary>Recently verified (' + closed.length + ')</summary>' + closed.map(function (t) { return taskHtml(t); }).join('') + '</details>' : '') + '</section>';
+  html += '<section class="panel" id="setup"></section>';
+
+  var old = $('setup'), sig = JSON.stringify([Object.keys(S.discovered), S.site, err]);
+  $('app').innerHTML = html;
+  // Keep the setup forms as they are (typed text, chosen options) unless the setup data changed.
+  if (old && sig === setupSig) $('setup').replaceWith(old);
+  else { setupSig = sig; $('setup').innerHTML = setupHtml(); }
+}
+
+function wrOptions(sel) { return S.site.washrooms.map(function (w) { return '<option value="' + esc(w.id) + '"' + (w.id === sel ? ' selected' : '') + '>' + esc(w.id + ' · ' + w.name) + '</option>'; }).join(''); }
+function modelOptions(sel) { return ['VS350', 'GS301', 'WS201'].map(function (m) { return '<option' + (m === sel ? ' selected' : '') + '>' + m + '</option>'; }).join(''); }
+
+function setupHtml() {
+  var d = S.discovered, keys = Object.keys(d);
+  var h = '<h2>Plug &amp; play setup</h2><p class="hint">Point the gateway\'s MQTT uplink at this box (port 1883). A sensor that sends data appears here. Pick its washroom and spot, and that washroom\'s agent starts watching it.</p>';
+  h += '<h2 style="margin-top:10px">New devices (' + keys.length + ')</h2>' + (keys.length ? '<table><tr><th>DevEUI</th><th>Seen</th><th>Assign to agent</th></tr>' + keys.map(function (eui) {
+    var x = d[eui], m = x.guess || 'GS301';
+    return '<tr><td class="mono">' + esc(eui) + '<div class="hint">' + x.count + ' uplinks' + (x.guess ? ' · looks like ' + x.guess : '') + '</div></td><td>' + ago(x.last) + '</td><td>' +
+      '<form class="line" data-assign="' + esc(eui) + '"><select name="model">' + modelOptions(m) + '</select><select name="washroom">' + wrOptions() + '</select>' +
+      '<input name="position" placeholder="Spot" value="' + esc(POS[m]) + '" size="12"><button>Assign</button></form></td></tr>';
+  }).join('') + '</table>' : '<p class="hint">Waiting for sensors… (try <span class="mono">npm run demo</span> in the server folder for fake ones)</p>');
+  h += '<details style="margin-top:8px"><summary>Add a sensor by DevEUI before it is powered on</summary><form class="line" data-assign=""><input name="eui" placeholder="DevEUI (16 hex)" size="18" class="mono">' +
+    '<select name="model">' + modelOptions() + '</select><select name="washroom">' + wrOptions() + '</select><input name="position" placeholder="Spot, e.g. Cubicle 3" size="14"><button>Assign</button></form></details>';
+  h += '<div class="err">' + esc(err.assign) + '</div>';
+
+  var cl = S.site.cleaners;
+  h += '<div class="row2" style="margin-top:10px"><div><h2>Washrooms (one agent each)</h2><p class="hint">Type and level change how the toilet is drawn on the Live floor (male: cubicles + urinals; female and unisex/OKU: cubicles). The live page redraws itself.</p><table><tr><th>ID</th><th>Name</th><th>Type</th><th>Level</th><th>Cleaners</th><th></th></tr>' + S.site.washrooms.map(function (w) {
+    var f = ' data-wrf="' + esc(w.id) + '"';
+    return '<tr><td>' + esc(w.id) + '</td><td><input' + f + ' data-f="name" value="' + esc(w.name) + '" size="10" aria-label="Name"></td>' +
+      '<td><select' + f + ' data-f="gender" aria-label="Type">' + [['M', 'Male'], ['F', 'Female'], ['U', 'Unisex / OKU']].map(function (o) {
+        return '<option value="' + o[0] + '"' + (w.gender === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></td>' +
+      '<td><input' + f + ' data-f="level" type="number" min="0" value="' + esc(w.level) + '" style="width:56px" aria-label="Level"></td><td>' + cl.map(function (c) {
+      return '<label style="margin-right:6px;white-space:nowrap"><input type="checkbox" data-wr="' + esc(w.id) + '" value="' + esc(c.name) + '"' + (w.cleaners.indexOf(c.name) >= 0 ? ' checked' : '') + '> ' + esc(c.name) + '</label>';
+    }).join('') + '</td><td><button class="ghost" data-delwr="' + esc(w.id) + '" title="Delete washroom">✕</button></td></tr>';
+  }).join('') + '</table><form class="line" id="addwr"><input name="id" placeholder="ID e.g. M3" size="6"><input name="name" placeholder="Name e.g. L3 Male" size="12">' +
+    '<select name="gender"><option value="M">Male</option><option value="F">Female</option><option value="U">Unisex / OKU</option></select><input name="level" type="number" min="0" value="1" style="width:60px" aria-label="Level"><button>Add washroom</button></form>' +
+    '<div class="err">' + esc(err.wr) + '</div></div>';
+  h += '<div><h2>Cleaners</h2><table><tr><th>Name</th><th>Telegram</th><th></th></tr>' + cl.map(function (c) {
+    return '<tr><td><a href="?cleaner=' + encodeURIComponent(c.name) + '" style="color:var(--accent)">' + esc(c.name) + '</a></td><td>' + (c.telegram ? '✓ linked' : '<span class="hint">not linked</span>') +
+      '</td><td><button class="ghost" data-delcl="' + esc(c.name) + '" title="Remove cleaner">✕</button></td></tr>';
+  }).join('') + '</table><form class="line" id="addcl"><input name="name" placeholder="Name" size="12"><input name="telegram" placeholder="Telegram chat ID (optional)" size="18"><button>Add / update</button></form>' +
+    '<div class="err">' + esc(err.cl) + '</div><p class="hint">Each cleaner opens their own link on their phone to accept and finish jobs. With a Telegram chat ID (and the bot token on the box) they also get a message.</p></div></div>';
+  return h;
+}
+
+document.addEventListener('click', function (e) {
+  var b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.task) post('/api/task', { id: b.dataset.task, act: b.dataset.act, by: b.dataset.by }, 'task');
+  else if (b.dataset.unassign && confirm('Remove sensor ' + b.dataset.unassign + ' from its agent?')) post('/api/unassign', { eui: b.dataset.unassign }, 'assign');
+  else if (b.dataset.delwr && confirm('Delete washroom ' + b.dataset.delwr + '?')) post('/api/washroom/delete', { id: b.dataset.delwr }, 'wr');
+  else if (b.dataset.delcl && confirm('Remove cleaner ' + b.dataset.delcl + '?')) post('/api/cleaner', { name: b.dataset.delcl, remove: true }, 'cl');
+});
+document.addEventListener('change', function (e) {
+  var el = e.target;
+  if (el.dataset.wr) {
+    var w = S.site.washrooms.filter(function (x) { return x.id === el.dataset.wr; })[0];
+    var names = [].map.call(document.querySelectorAll('input[data-wr="' + el.dataset.wr + '"]:checked'), function (c) { return c.value; });
+    post('/api/washroom', Object.assign({}, w, { cleaners: names }), 'wr');
+  } else if (el.dataset.wrf) {
+    var x = S.site.washrooms.filter(function (y) { return y.id === el.dataset.wrf; })[0], ch = {};
+    ch[el.dataset.f] = el.value;
+    post('/api/washroom', Object.assign({}, x, ch), 'wr');
+  } else if (el.name === 'model' && el.form && el.form.position) el.form.position.value = POS[el.value];
+});
+document.addEventListener('submit', function (e) {
+  e.preventDefault();
+  var f = e.target, v = Object.fromEntries(new FormData(f));
+  if (f.dataset.assign != null) { if (f.dataset.assign) v.eui = f.dataset.assign; post('/api/assign', v, 'assign'); }
+  else if (f.id === 'addwr') post('/api/washroom', Object.assign(v, { cleaners: [] }), 'wr');
+  else if (f.id === 'addcl') post('/api/cleaner', v, 'cl');
+});
+
+function refresh() {
+  return api('/api/state').then(function (s) {
+    S = s;
+    $('conn').innerHTML = '<b>●</b> live · ' + hm(s.now);
+    var setup = $('setup');
+    if (setup && setup.contains(document.activeElement) && document.activeElement !== document.body) return; // don't wipe a form being filled in
+    render();
+  }).catch(function () { $('conn').textContent = 'box offline, retrying…'; });
+}
+if (me) document.body.className = 'cleaner';
+refresh();
+setInterval(refresh, 2000); // shortcut: polling every 2 s; switch to server-sent events if many screens are open
+</script>
+</body>
+</html>

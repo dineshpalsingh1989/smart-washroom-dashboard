@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" width="1200" height="700" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <title>How the Smart Washroom box works</title>
+  <defs>
+    <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#33415c"/></marker>
+    <filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#1b2333" flood-opacity=".18"/></filter>
+  </defs>
+  <rect width="1200" height="700" rx="28" fill="#fff8ec"/>
+  <text x="600" y="52" text-anchor="middle" font-size="30" font-weight="800" fill="#1b2333">How it works</text>
+  <text x="600" y="80" text-anchor="middle" font-size="16" fill="#5b6478">Sensors in the toilet → gateway → the box (broker + agents + manager) → cleaners, the Data centre and you</text>
+
+  <!-- 1. TOILET -->
+  <g filter="url(#sh)"><rect x="30" y="110" width="270" height="330" rx="22" fill="#e6f3ff" stroke="#1b2333" stroke-width="3"/></g>
+  <circle cx="62" cy="140" r="18" fill="#1b2333"/><text x="62" y="147" text-anchor="middle" font-size="20" font-weight="800" fill="#fff">1</text>
+  <text x="90" y="147" font-size="19" font-weight="800" fill="#1b2333">The toilet</text>
+  <!-- door + counter -->
+  <rect x="55" y="190" width="95" height="200" rx="6" fill="#d9b48a" stroke="#1b2333" stroke-width="3"/>
+  <circle cx="135" cy="292" r="6" fill="#1b2333"/>
+  <rect x="62" y="200" width="80" height="34" rx="6" fill="#1d2733"/><text x="102" y="222" text-anchor="middle" font-size="13" font-weight="700" fill="#fff">🚹 M1</text>
+  <rect x="75" y="168" width="56" height="16" rx="8" fill="#35c6f4" stroke="#1b2333" stroke-width="2"/>
+  <text x="103" y="180" text-anchor="middle" font-size="10" font-weight="800" fill="#06121c">VS350</text>
+  <path d="M90 186 l-10 18 M103 186 v20 M116 186 l10 18" stroke="#35c6f4" stroke-width="2" stroke-dasharray="3 3"/>
+  <!-- walking person -->
+  <g transform="translate(165 270)">
+    <circle cx="20" cy="0" r="14" fill="#f2c9a0" stroke="#1b2333" stroke-width="2.5"/>
+    <path d="M10 -6 q10 -14 22 0" fill="#3a2a1f"/>
+    <rect x="6" y="16" width="28" height="44" rx="10" fill="#e8634a" stroke="#1b2333" stroke-width="2.5"/>
+    <path d="M12 60 l-8 40 M28 60 l8 40" stroke="#1b2333" stroke-width="5" stroke-linecap="round"/>
+    <path d="M6 26 l-14 18 M34 26 l12 16" stroke="#1b2333" stroke-width="5" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(158 205)"><rect width="122" height="40" rx="12" fill="#fff" stroke="#1b2333" stroke-width="2"/><text x="61" y="26" text-anchor="middle" font-size="16" font-weight="800" fill="#18a058">+1 IN</text></g>
+  <!-- nose sensor + tissue -->
+  <g transform="translate(205 385)">
+    <rect x="-20" y="-22" width="40" height="34" rx="8" fill="#fff" stroke="#1b2333" stroke-width="2.5"/>
+    <text x="0" y="0" text-anchor="middle" font-size="18">👃</text><text x="0" y="28" text-anchor="middle" font-size="10" font-weight="800" fill="#1b2333">GS301</text>
+  </g>
+  <g transform="translate(262 385)">
+    <circle r="18" fill="#fff" stroke="#1b2333" stroke-width="2.5"/><circle r="6" fill="#d9d4c8" stroke="#1b2333" stroke-width="2"/>
+    <text x="0" y="32" text-anchor="middle" font-size="10" font-weight="800" fill="#1b2333">WS201</text>
+  </g>
+  <text x="165" y="428" text-anchor="middle" font-size="12.5" fill="#33415c">counts people · smells NH₃/H₂S</text>
+
+  <!-- radio waves -->
+  <path d="M305 260 q18 -18 0 -36 M320 270 q30 -30 0 -56 M335 280 q42 -42 0 -76" fill="none" stroke="#e8634a" stroke-width="3.5" stroke-linecap="round"/>
+  <text x="350" y="185" font-size="13" font-weight="700" fill="#e8634a">LoRaWAN</text>
+
+  <!-- 2. GATEWAY -->
+  <g filter="url(#sh)"><rect x="360" y="200" width="130" height="140" rx="20" fill="#fff" stroke="#1b2333" stroke-width="3"/></g>
+  <circle cx="384" cy="224" r="15" fill="#1b2333"/><text x="384" y="230" text-anchor="middle" font-size="17" font-weight="800" fill="#fff">2</text>
+  <rect x="395" y="262" width="62" height="40" rx="8" fill="#e9edf3" stroke="#1b2333" stroke-width="2.5"/>
+  <path d="M405 262 v-22 M447 262 v-22" stroke="#1b2333" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="426" cy="282" r="4" fill="#18a058"/>
+  <text x="425" y="325" text-anchor="middle" font-size="14" font-weight="800" fill="#1b2333">Gateway</text>
+  <path d="M492 270 H548" stroke="#33415c" stroke-width="3" marker-end="url(#ar)"/>
+  <text x="520" y="260" text-anchor="middle" font-size="12" font-weight="700" fill="#33415c">MQTT</text>
+
+  <!-- 3. THE BOX -->
+  <g filter="url(#sh)"><rect x="555" y="110" width="330" height="330" rx="22" fill="#efe8ff" stroke="#1b2333" stroke-width="3"/></g>
+  <circle cx="587" cy="140" r="18" fill="#1b2333"/><text x="587" y="147" text-anchor="middle" font-size="20" font-weight="800" fill="#fff">3</text>
+  <text x="615" y="147" font-size="19" font-weight="800" fill="#1b2333">The box</text>
+  <text x="615" y="168" font-size="12.5" fill="#5b6478">one PC or Docker · plug and play</text>
+  <rect x="580" y="182" width="280" height="30" rx="10" fill="#fff" stroke="#1b2333" stroke-width="2"/>
+  <text x="720" y="202" text-anchor="middle" font-size="13" font-weight="700" fill="#1b2333">built-in MQTT broker · stores every reading</text>
+  <!-- agents -->
+  <g font-size="11" font-weight="800" text-anchor="middle" fill="#1b2333">
+    <g transform="translate(618 262)"><rect x="-26" y="-26" width="52" height="46" rx="14" fill="#ffd76a" stroke="#1b2333" stroke-width="2.5"/><circle cx="-9" cy="-6" r="5" fill="#1b2333"/><circle cx="9" cy="-6" r="5" fill="#1b2333"/><path d="M-8 8 q8 6 16 0" stroke="#1b2333" stroke-width="2.5" fill="none"/><path d="M0 -26 v-9" stroke="#1b2333" stroke-width="2.5"/><circle cy="-37" r="4" fill="#e8634a"/><text y="38">Agent M1</text></g>
+    <g transform="translate(688 262)"><rect x="-26" y="-26" width="52" height="46" rx="14" fill="#ffd76a" stroke="#1b2333" stroke-width="2.5"/><circle cx="-9" cy="-6" r="5" fill="#1b2333"/><circle cx="9" cy="-6" r="5" fill="#1b2333"/><path d="M-8 8 q8 6 16 0" stroke="#1b2333" stroke-width="2.5" fill="none"/><path d="M0 -26 v-9" stroke="#1b2333" stroke-width="2.5"/><circle cy="-37" r="4" fill="#18a058"/><text y="38">Agent F1</text></g>
+    <g transform="translate(758 262)"><rect x="-26" y="-26" width="52" height="46" rx="14" fill="#ffd76a" stroke="#1b2333" stroke-width="2.5"/><circle cx="-9" cy="-6" r="5" fill="#1b2333"/><circle cx="9" cy="-6" r="5" fill="#1b2333"/><path d="M-8 8 q8 6 16 0" stroke="#1b2333" stroke-width="2.5" fill="none"/><path d="M0 -26 v-9" stroke="#1b2333" stroke-width="2.5"/><circle cy="-37" r="4" fill="#18a058"/><text y="38">Agent M2</text></g>
+    <g transform="translate(828 262)"><text y="6" font-size="22">…</text><text y="38">1 per toilet</text></g>
+  </g>
+  <g transform="translate(575 228)"><rect width="0" height="0"/></g>
+  <!-- manager -->
+  <path d="M688 312 v24" stroke="#33415c" stroke-width="2.5" marker-end="url(#ar)"/>
+  <g transform="translate(720 384)">
+    <rect x="-140" y="-36" width="280" height="70" rx="16" fill="#c9a7ff" stroke="#1b2333" stroke-width="2.5"/>
+    <g transform="translate(-108 0)"><rect x="-22" y="-22" width="44" height="40" rx="12" fill="#fff" stroke="#1b2333" stroke-width="2.5"/><circle cx="-8" cy="-5" r="4" fill="#1b2333"/><circle cx="8" cy="-5" r="4" fill="#1b2333"/><path d="M-4 18 l4 10 l4 -10z" fill="#e8634a" stroke="#1b2333" stroke-width="1.5"/></g>
+    <text x="-74" y="-8" font-size="15" font-weight="800" fill="#1b2333">Manager agent</text>
+    <text x="-74" y="12" font-size="12" fill="#1b2333">sends cleaners · escalates after 10 min</text>
+    <text x="-74" y="27" font-size="12" fill="#1b2333">keeps the records · reports to you</text>
+  </g>
+
+  <!-- arrows out -->
+  <path d="M888 200 C930 200 930 160 960 160" fill="none" stroke="#33415c" stroke-width="3" marker-end="url(#ar)"/>
+  <path d="M888 280 H958" fill="none" stroke="#33415c" stroke-width="3" marker-end="url(#ar)"/>
+  <path d="M862 400 C930 400 930 400 958 400" fill="none" stroke="#33415c" stroke-width="3" marker-end="url(#ar)"/>
+
+  <!-- 4. OUTPUTS -->
+  <circle cx="985" cy="106" r="18" fill="#1b2333"/><text x="985" y="113" text-anchor="middle" font-size="20" font-weight="800" fill="#fff">4</text>
+  <!-- cleaner -->
+  <g filter="url(#sh)"><rect x="965" y="128" width="210" height="100" rx="18" fill="#dff6e8" stroke="#1b2333" stroke-width="3"/></g>
+  <g transform="translate(1000 175)"><circle r="16" fill="#c98e62" stroke="#1b2333" stroke-width="2.5"/><path d="M-16 -4 q16 -22 32 0" fill="#2f7f86"/><rect x="-16" y="16" width="32" height="26" rx="8" fill="#2f7f86" stroke="#1b2333" stroke-width="2.5"/></g>
+  <text x="1030" y="160" font-size="14" font-weight="800" fill="#1b2333">Cleaner's phone</text>
+  <rect x="1030" y="170" width="132" height="44" rx="10" fill="#fff" stroke="#1b2333" stroke-width="2"/>
+  <text x="1040" y="188" font-size="11.5" fill="#1b2333">"Please clean M1"</text>
+  <text x="1040" y="205" font-size="11" font-weight="800" fill="#18a058">Accept · Start · Done</text>
+  <!-- data centre -->
+  <g filter="url(#sh)"><rect x="965" y="240" width="210" height="100" rx="18" fill="#1d2733" stroke="#1b2333" stroke-width="3"/></g>
+  <text x="980" y="265" font-size="14" font-weight="800" fill="#fff">Data centre &amp; Live floor</text>
+  <rect x="980" y="276" width="84" height="50" rx="6" fill="#0e1b2a" stroke="#35c6f4" stroke-width="1.5"/>
+  <path d="M986 316 l14 -14 l10 6 l16 -20 l14 10 l18 -8" fill="none" stroke="#35c6f4" stroke-width="2"/>
+  <rect x="1072" y="276" width="90" height="50" rx="6" fill="#e9e2d5"/>
+  <g fill="#1b2333"><circle cx="1088" cy="300" r="4"/><rect x="1085" y="304" width="6" height="14" rx="2"/><circle cx="1110" cy="298" r="4"/><rect x="1107" y="302" width="6" height="14" rx="2"/><circle cx="1140" cy="301" r="4"/><rect x="1137" y="305" width="6" height="14" rx="2"/></g>
+  <!-- you -->
+  <g filter="url(#sh)"><rect x="965" y="352" width="210" height="88" rx="18" fill="#fff0c2" stroke="#1b2333" stroke-width="3"/></g>
+  <text x="1070" y="380" text-anchor="middle" font-size="14" font-weight="800" fill="#1b2333">You (supervisor)</text>
+  <text x="1070" y="402" text-anchor="middle" font-size="12" fill="#1b2333">"M1 verified clean in 12 min</text>
+  <text x="1070" y="420" text-anchor="middle" font-size="12" fill="#1b2333">by Kumar" — Manager</text>
+
+  <!-- the cleaning loop -->
+  <g filter="url(#sh)"><rect x="30" y="470" width="1140" height="200" rx="22" fill="#fff" stroke="#1b2333" stroke-width="3"/></g>
+  <text x="60" y="508" font-size="20" font-weight="800" fill="#1b2333">A cleaning job, start to finish</text>
+  <g font-size="13" text-anchor="middle" fill="#1b2333">
+    <g transform="translate(120 575)"><circle r="40" fill="#ffd76a" stroke="#1b2333" stroke-width="2.5"/><text y="7" font-size="26">👃</text><text y="64" font-weight="800">Agent notices</text><text y="82">NH₃ 5.4 ppm, tissue 18%</text></g>
+    <g transform="translate(330 575)"><circle r="40" fill="#c9a7ff" stroke="#1b2333" stroke-width="2.5"/><text y="7" font-size="26">📣</text><text y="64" font-weight="800">Manager sends</text><text y="82">the least busy cleaner</text></g>
+    <g transform="translate(540 575)"><circle r="40" fill="#dff6e8" stroke="#1b2333" stroke-width="2.5"/><text y="7" font-size="26">🧹</text><text y="64" font-weight="800">Cleaner accepts</text><text y="82">walks over on the Live floor</text></g>
+    <g transform="translate(750 575)"><circle r="40" fill="#e6f3ff" stroke="#1b2333" stroke-width="2.5"/><text y="7" font-size="26">🔍</text><text y="64" font-weight="800">Presses Done → agent checks</text><text y="82">fresh readings, not trust</text></g>
+    <g transform="translate(960 575)"><circle r="40" fill="#b9efc9" stroke="#1b2333" stroke-width="2.5"/><text y="9" font-size="30" font-weight="800" fill="#18a058">✓</text><text y="64" font-weight="800">Verified → reported</text><text y="82">still dirty? sent back</text></g>
+  </g>
+  <g stroke="#33415c" stroke-width="3" marker-end="url(#ar)"><path d="M166 575 H280"/><path d="M376 575 H490"/><path d="M586 575 H700"/><path d="M796 575 H910"/></g>
+  <path d="M960 532 C960 490 750 490 750 530" fill="none" stroke="#e8634a" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#ar)"/>
+  <text x="855" y="500" text-anchor="middle" font-size="12" font-weight="700" fill="#e8634a">not clean yet → back to the cleaner</text>
+  <text x="1085" y="560" text-anchor="middle" font-size="12" fill="#5b6478">no answer in</text>
+  <text x="1085" y="576" text-anchor="middle" font-size="12" fill="#5b6478">10 min? manager</text>
+  <text x="1085" y="592" text-anchor="middle" font-size="12" fill="#5b6478">escalates to</text>
+  <text x="1085" y="608" text-anchor="middle" font-size="12" fill="#5b6478">the next cleaner</text>
+</svg>

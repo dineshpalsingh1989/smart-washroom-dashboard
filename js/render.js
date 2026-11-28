@@ -23,7 +23,10 @@
   function hashf(i) { var x = Math.sin(i * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
 
   // ---------- layout ----------
-  function levelsInView() { return RD.view === 'L1' ? [0] : RD.view === 'L2' ? [1] : [1, 0]; }
+  function levelsInView() { // 'ALL' = every level, highest on top; 'L3' = just that level
+    var L = Sim.S.levels, one = L.filter(function (l) { return l.short === RD.view; })[0];
+    return one ? [one.idx] : L.map(function (l) { return l.idx; }).reverse();
+  }
   function layout() {
     var lv = levelsInView(), n = lv.length, pad = 6, gap = n > 1 ? 14 : 0;
     var unitH = WALL * ZF + 9.62 * K + 0.55, unitW = World.LEVEL_W + 0.6; // metres incl. label row and margins
@@ -66,12 +69,13 @@
     // slab edge / atrium void below balustrade
     g.fillStyle = '#5a5f66'; g.fillRect(X(c, -0.6), y1, (W + 1.2) * S, 0.12 * S);
 
-    // back wall: continuous face across the level
-    face(g, c, 0.15, W - 0.15, 0, 0, WALL, '#d4ccbe');
+    // back wall: continuous face across the level's washrooms (a level with fewer washrooms is shorter)
+    var BW = L.used || W;
+    face(g, c, 0.15, BW - 0.15, 0, 0, WALL, '#d4ccbe');
     g.strokeStyle = 'rgba(120,110,95,0.22)';
-    for (var wx = 0.15; wx < W; wx += 0.6) { g.beginPath(); g.moveTo(X(c, wx), Y(c, 0, WALL)); g.lineTo(X(c, wx), Y(c, 0, 0)); g.stroke(); }
-    for (var wz = 0; wz < WALL; wz += 1.2) { g.beginPath(); g.moveTo(X(c, 0.15), Y(c, 0, wz)); g.lineTo(X(c, W - 0.15), Y(c, 0, wz)); g.stroke(); }
-    top(g, c, 0.15, W - 0.15, -0.15, 0, WALL, '#2a2e34');
+    for (var wx = 0.15; wx < BW; wx += 0.6) { g.beginPath(); g.moveTo(X(c, wx), Y(c, 0, WALL)); g.lineTo(X(c, wx), Y(c, 0, 0)); g.stroke(); }
+    for (var wz = 0; wz < WALL; wz += 1.2) { g.beginPath(); g.moveTo(X(c, 0.15), Y(c, 0, wz)); g.lineTo(X(c, BW - 0.15), Y(c, 0, wz)); g.stroke(); }
+    top(g, c, 0.15, BW - 0.15, -0.15, 0, WALL, '#2a2e34');
 
     L.washrooms.forEach(function (w) { drawRoomBg(g, c, w); });
     drawJanitorBg(g, c, L.janitor);

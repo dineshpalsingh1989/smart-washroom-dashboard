@@ -1,22 +1,120 @@
-# Smart Washroom Dashboard (Milesight LoRaWAN demo)
+# Smart Washroom Dashboard (Milesight LoRaWAN) · v1.0
 
-A live, animated digital-twin dashboard of a Milesight smart washroom deployment in a shopping mall: four washrooms (2 male, 2 female) monitored by **GS301** odour detectors, **WS201** tissue fill-level sensors and **VS350** people counters over LoRaWAN.
+A live, animated smart-washroom system for a shopping mall, built on Milesight sensors over LoRaWAN:
+**VS350** people counters, **GS301** odour detectors (NH₃ / H₂S) and **WS201** tissue fill-level sensors.
 
-**▶ Live demo:** https://dineshpalsingh1989.github.io/smart-washroom-dashboard/
+It comes in two forms:
 
-> All people, readings and uplinks are **simulated**. The payload bytes follow the official [Milesight decoders](https://github.com/Milesight-IoT/SensorDecoders) exactly.
+| | **Online demo** | **Live box** (new in v1.0) |
+|---|---|---|
+| What | A simulated mall with 4 washrooms | Your real sensors, your real washrooms |
+| Data | Simulated people, readings and uplinks | Real uplinks from your Milesight gateway |
+| Who decides | Built-in alert rules | A **smart agent per toilet** and a **manager agent** |
+| Run | **▶ [Open the demo](https://dineshpalsingh1989.github.io/smart-washroom-dashboard/)** | `docker compose up -d` on any PC |
 
-The app has two pages, switched with the tabs at the top:
+## How it works
 
-**Data centre** (default): the facility operations room. Staff sit at desks with monitors, a supervisor walks the floor, and a video wall shows live monitoring screens: washroom status, NH₃, footfall, the live digital-twin feed, key indicators, LoRaWAN uplinks and work orders. A red beacon flashes when a new alert comes in. Click any wall screen or desk monitor to pop up its full live data.
+![How it works](docs/how-it-works.svg)
+
+1. **The toilet.** The VS350 above the door counts people in and out, the GS301 smells the air, and a WS201 in each dispenser measures the tissue roll.
+2. **The gateway.** Your Milesight gateway receives the LoRaWAN radio messages and publishes them over **MQTT**.
+3. **The box.** One PC (or Docker container) with a **built-in MQTT broker**, so there is nothing else to install. Every reading is stored. Each toilet has its **own agent** watching its sensors. A **manager agent** hands out jobs, chases them and keeps the records.
+4. **People.** Cleaners get jobs on their phone. The Data centre and Live floor show everything as it happens. You get the manager's reports.
+
+### A cleaning job, start to finish
+
+1. **The agent notices a problem.** For example: "NH₃ 5.4 ppm, over the 5 ppm limit". It also spots problems coming, such as "odour rising, will pass the limit in ~10 min" or "Cubicle 2 roll runs out in ~30 min".
+2. **The manager sends the least busy cleaner** who covers that toilet. If nobody accepts within 10 minutes, it **escalates** to the next cleaner.
+3. **The cleaner accepts on their phone.** On the Live floor, their figure pushes the cart over, puts out the wet-floor sign, mops and refills the rolls.
+4. **The cleaner presses Done, and the agent checks the sensors.** It does not just trust the button. It waits for fresh readings: air back under the limit, rolls refilled.
+5. **The job closes only when the sensors confirm it.** If the air is still bad, the job goes back to the cleaner. When it is verified, the manager reports to you, for example: "verified clean, response 3 min, cleaning 12 min, by Kumar".
+
+The agents also watch the sensors themselves. They report a sensor that goes silent, has a low battery or a weak radio signal, and report again when it is fixed.
+
+## The live box, screen by screen
+
+### Data centre: agents at their desks, the manager reporting to you
+
+Each desk is a toilet's agent, with a speech bubble saying what it is doing right now: green is all good, amber is cleaning, blue is checking the sensors, red is a sensor problem. The walking supervisor is the **manager**, and his reports to you are pinned on the **"Manager → you"** board. The video wall shows washroom status, NH₃, footfall, the live floor, key numbers, the raw LoRaWAN uplinks and the work orders.
+
+![Live Data centre](docs/live-datacentre.png)
+
+### Live floor: real people counts, real cleaners
+
+Every +1 from a real VS350 sends one person into that toilet. When a cleaner accepts a job, their figure walks over with the cart and the wet-floor sign. The floor is **drawn from your setup**: any number of toilets, male, female or unisex/OKU, on any number of levels.
+
+![Live floor on real data](docs/live-floor-real.png)
+
+### Agents page: the manager, every agent and every job
+
+The manager's numbers (visitors, jobs, average response time, average cleaning time, first-time-right %, escalations), the reports feed, one card per toilet agent (its sensors, readings and a log of what it decided and why), and the cleaning jobs.
+
+![Agents page](docs/agents-page.png)
+
+### Plug-and-play setup
+
+Power on a sensor and it appears under **New devices**, with its model guessed from its data. Pick the toilet and the spot, click **Assign**, and that toilet's agent starts watching it. Add toilets and set their type and level; the Live floor redraws itself. Tick which cleaners cover which toilet.
+
+![Setup](docs/setup-page.png)
+
+### Cleaner's phone
+
+Each cleaner opens their own link: **Accept → Start cleaning → Done**. With a Telegram bot set up on the box, they also get a message for every job.
+
+<img src="docs/cleaner-phone.png" alt="Cleaner phone view" width="320">
+
+## Install the live box
+
+**With Docker** (recommended):
+
+```
+docker compose up -d
+```
+
+- Dashboard: `http://<box-ip>:8080` (setup and agents), Live floor and Data centre at `http://<box-ip>:8080/index.html?live=1`
+- Gateway: in the Milesight gateway, set the MQTT uplink to `<box-ip>:1883`. Milesight UG6x, ChirpStack v3/v4 and TTN v3 message formats are understood.
+- Data is kept in `./data`: `site.json` (toilets, sensors, cleaners, limits) and `washroom.db` (every reading, report and job).
+
+**With Node.js 22.13+:**
+
+```
+cd server
+npm install
+npm start
+```
+
+**Try it without hardware:** run a fake gateway with 4 toilets × 4 sensors. Those listed in `--assign` are installed straight away. The rest wait under New devices for you to assign.
+
+```
+npm run demo -- --assign=M1,F1,M2
+```
+
+**Settings** (environment variables):
+
+| Env | Effect |
+|---|---|
+| `MQTT_USER` / `MQTT_PASS` | The gateway must log in with these |
+| `ADMIN_PASSWORD` | The web pages ask for a login (user `admin`) |
+| `TELEGRAM_BOT_TOKEN` | Cleaners with a Telegram chat ID get job messages |
+| `MQTT_PORT`, `HTTP_PORT`, `DATA_DIR` | Ports (default 1883 / 8080) and data folder |
+
+Alert limits, the escalation time (10 min) and each sensor model's report interval are in `data/site.json`. **Set the intervals to match your devices**, because the agents use them to tell when a sensor has gone silent.
+
+> Set `MQTT_USER`/`MQTT_PASS` and `ADMIN_PASSWORD` before connecting the box to a shared network. Without them, anyone on that network can send data or change the setup.
+
+## The online demo (simulation)
+
+**▶ https://dineshpalsingh1989.github.io/smart-washroom-dashboard/**
+
+All people, readings and uplinks in the demo are **simulated**. The payload bytes follow the official [Milesight decoders](https://github.com/Milesight-IoT/SensorDecoders) exactly.
+
+**Data centre** (default): the facility operations room. Staff sit at desks with monitors, a supervisor walks the floor, and a video wall shows the live monitoring screens. A red beacon flashes when a new alert comes in. Click any wall screen or desk monitor to pop up its full live data.
 
 ![Data centre](docs/dashboard.png)
 
-Clicking a screen opens its panel full size, live:
-
 ![Screen pop-up](docs/screen-popup.png)
 
-**Live floor**: full screen and clean, like the real place: people and washrooms only, no numbers on screen. Tap any washroom to pop up its live data.
+**Live floor**: full screen and clean, like the real place: people and washrooms only. Tap any washroom to pop up its live data.
 
 ![Live floor](docs/live-floor.png)
 
@@ -24,7 +122,7 @@ The washroom pop-up shows every live value for that washroom: people inside, vis
 
 ![Washroom pop-up](docs/washroom-popup.png)
 
-## What you see
+### What you see
 
 - **Live floor view.** A cutaway of both levels. Shoppers walk the mall corridor, turn into the washrooms, cross the VS350 counting line (`+1 IN` / `+1 OUT`), use urinals and cubicles (the door lock shows red when occupied), wash their hands, use the dryer and leave. Visitors include women in tudung, parents with children and people carrying shopping bags.
 - **Sensors at their real mount points.** VS350 on the ceiling above each entrance, GS301 on the pillar by the cubicles, WS201 inside every jumbo-roll dispenser.
@@ -34,6 +132,22 @@ The washroom pop-up shows every live value for that washroom: people inside, vis
 - **Alerts and work orders.** Odour high, tissue low and usage-based cleaning orders move from open to dispatched, on site and resolved, with response times.
 
 ![Level close-up](docs/level-closeup.png)
+
+### Demo URL options
+
+| Parameter | Example | Effect |
+|---|---|---|
+| `t` | `?t=19:30` | Start at a time of day (MYT). Default is the real Malaysia time during mall hours, otherwise 12:35. |
+| `speed` | `?speed=10` | Simulation speed: 0, 1, 2, 5, 10, 30 or 60 |
+| `mode` | `?mode=live` | Open the full-screen Live floor page instead of the Data centre |
+| `view` | `?view=L1` | `ALL`, `L1` or `L2` |
+| `screen` | `?screen=net` | Open a Data centre screen pop-up (`kpi`, `wr`, `foot`, `nh3`, `net`, `wo`, `live`) |
+| `wr` | `?wr=F1` | Open a washroom's live pop-up (`M1`, `F1`, `M2`, `F2`) |
+| `device` | `?device=PSENSOR-012` | Open a sensor's payload panel |
+| `selftest` | `?selftest` | Run the codec round-trip self-test (result in the console) |
+| `live` | `?live=1` | Run on the live box's real data instead of the simulation (only when served by the box) |
+
+The demo's washroom names, thresholds, intervals and cleaners are in `CONFIG` in [`js/world.js`](js/world.js). Assumptions not stated in the case study: the gateway model (UG65), the fixture counts (male: 3 cubicles + 4 urinals; female: 5 cubicles) and the reporting intervals (VS350 1 min, GS301 5 min, WS201 10 min).
 
 ## Payload anatomy
 
@@ -49,39 +163,30 @@ Click any sensor to see its installation photo, live values, history and a byte-
 
 The encoder was cross-checked against the official decoders: 6,000 random payloads decoded identically.
 
-## Run it
-
-Open `index.html` in a browser. No build step and no server needed.
-
-URL options:
-
-| Parameter | Example | Effect |
-|---|---|---|
-| `t` | `?t=19:30` | Start at a time of day (MYT). Default is the real Malaysia time during mall hours, otherwise 12:35. |
-| `speed` | `?speed=10` | Simulation speed: 0, 1, 2, 5, 10, 30 or 60 |
-| `mode` | `?mode=live` | Open the full-screen Live floor page instead of the Data centre |
-| `view` | `?view=L1` | `ALL`, `L1` or `L2` |
-| `screen` | `?screen=net` | Open a Data centre screen pop-up (`kpi`, `wr`, `foot`, `nh3`, `net`, `wo`, `live`) |
-| `wr` | `?wr=F1` | Open a washroom's live pop-up (`M1`, `F1`, `M2`, `F2`) |
-| `device` | `?device=PSENSOR-012` | Open a sensor's payload panel |
-| `selftest` | `?selftest` | Run the codec round-trip self-test (result in the console) |
-
-## Configure
-
-Edit `CONFIG` in [`js/world.js`](js/world.js): washroom names, alert thresholds (NH₃ 5 ppm, H₂S 0.2 ppm, tissue 25 %), reporting intervals, cleaner names and gateway.
-
-Assumptions not stated in the case study: the gateway model (UG65), the fixture counts (male: 3 cubicles + 4 urinals; female: 5 cubicles) and the reporting intervals (VS350 1 min, GS301 5 min, WS201 10 min).
-
 ## Files
 
 ```
-index.html       layout and styles
-js/codec.js      Milesight GS301 / WS201 / VS350 encoder + decoder
-js/world.js      site config, floor layout, people appearance
-js/sim.js        visitors, cleaners, odour/tissue model, uplinks, alert rules
-js/render.js     2.5D cutaway renderer (canvas)
-js/office.js     operations-room scene with the video wall
-js/ui.js         KPIs, stream, drawer, charts, work orders, pop-ups
-assets/          installation photos from site
-docs/            README screenshots
+index.html          Data centre + Live floor (simulation, or live with ?live=1)
+ops.html            Agents, manager, jobs, setup and cleaner phone view (served by the box)
+js/codec.js         Milesight GS301 / WS201 / VS350 encoder + decoder
+js/world.js         floor layout (built from your setup), people appearance, demo config
+js/sim.js           visitors, cleaners, odour/tissue model, uplinks, alert rules
+js/live.js          live mode: real uplinks, real counts, real jobs, agents in the Data centre
+js/render.js        2.5D cutaway renderer (canvas)
+js/office.js        operations room: video wall, agents at desks, manager board
+js/ui.js            KPIs, stream, drawer, charts, work orders, pop-ups
+server/index.js     the box: MQTT broker, web server, setup API, storage
+server/agents.js    washroom agents and the manager agent
+server/demo.js      fake gateway for trying it without hardware
+server/test.js      self-check (npm test)
+Dockerfile, docker-compose.yml
+assets/             installation photos from site
+docs/               README pictures
 ```
+
+## Known limits (v1.0)
+
+- Every toilet of the same type is drawn the same size (male: 3 cubicles + 4 urinals; female and unisex: 5 cubicles), whatever the real room has.
+- The floor animates one people counter per toilet. A second door's counts are added to the numbers, but don't send extra people walking in.
+- Up to 3 cleaners wait per level's janitor room. A cleaner who covers two levels waits on the first one.
+- The gateway message formats were written from documentation and tested with the fake gateway, not yet with a real gateway.
