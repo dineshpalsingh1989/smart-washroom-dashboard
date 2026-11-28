@@ -4,13 +4,14 @@
  * - Cleaners: a job appears when a washroom agent opens it; the cleaner walks over when the real cleaner accepts,
  *   and the job turns Resolved only when the agent has verified it with the sensors.
  * - Floor plan: the washrooms and cleaners set up on the box (any number, any level). The page reloads when they change.
- * - Data centre: each desk is a washroom agent saying what it is doing; the walking supervisor is the manager reporting to you. */
+ * - Data centre: each desk is a washroom agent saying what it is doing; the walking supervisor is the manager reporting to you.
+ * - Move sensors: drag any sensor on the Live floor to where it really is; the box remembers it. */
 (function () {
   'use strict';
   if (!new URLSearchParams(location.search).has('live')) return;
   var Sim = window.Sim, Pf = Sim.Platform, S = Sim.S;
   var STATUS = { assigned: 'Open', accepted: 'Dispatched', cleaning: 'In progress', done: 'In progress', verified: 'Resolved' };
-  var since = 0, lastId = null, first = true, prevVs = {}, byEui = {}, ordersById = {};
+  var since = 0, lastId = null, first = true, prevVs = {}, byEui = {}, ordersById = {}, drag = null, moving = false;
 
   // The box decides alerts and statuses; the page only mirrors them.
   var update = Pf.update.bind(Pf);
@@ -54,6 +55,8 @@
       var d = want || free[0];
       if (!d) return;
       used[d.id] = true; d.devEUI = eui; d.mapped = true; byEui[eui] = d;
+      d.loc = w.id + ' · ' + (s.position || 'washroom'); d.photo = s.photo || 0;
+      if (!drag || drag.d !== d) d.pos = s.spot ? { x: w.ox + s.spot.dx, y: s.spot.y, z: s.spot.z } : null;
     });
   }
 
@@ -117,6 +120,48 @@
     }).catch(function () { setBadge('BOX OFFLINE', false); });
   }
 
+  // ---------- drag sensors on the Live floor ----------
+  function post(path, body) { return fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); }
+  function wireMove() {
+    var cv = document.getElementById('scene'), ph = cv && cv.closest('section') && cv.closest('section').querySelector('.ph');
+    if (!ph) return;
+    var btn = document.createElement('button');
+    btn.className = 'btn'; btn.type = 'button'; btn.setAttribute('aria-pressed', 'false');
+    btn.textContent = '✥ Move sensors'; btn.title = 'Drag a sensor to where it is installed. Double-click a sensor to put it back.';
+    btn.onclick = function () { moving = !moving; btn.setAttribute('aria-pressed', String(moving)); btn.textContent = moving ? '✓ Done moving' : '✥ Move sensors'; cv.style.cursor = moving ? 'grab' : ''; };
+    ph.appendChild(btn);
+    var at = function (e) { var r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    cv.addEventListener('pointerdown', function (e) {
+      if (!moving) return;
+      var p = at(e), d = Render.pick(p.x, p.y);
+      if (!d || !d.mapped) return;
+      var a = Render.anchor(d), u = Render.unproject(p.x, p.y, d.wr.level, a.y);
+      drag = { d: d, y: a.y, offX: a.x - u.x, offZ: a.z - u.z, moved: false };
+      cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing'; e.preventDefault();
+    });
+    cv.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      var p = at(e), u = Render.unproject(p.x, p.y, drag.d.wr.level, drag.y), w = drag.d.wr;
+      if (!u) return;
+      // stay inside this washroom, between the floor and the ceiling
+      drag.d.pos = { x: Math.min(w.ox + w.w - 0.1, Math.max(w.ox + 0.1, u.x + drag.offX)), y: drag.y, z: Math.min(2.8, Math.max(0.1, u.z + drag.offZ)) };
+      drag.moved = true;
+    });
+    cv.addEventListener('pointerup', function () {
+      if (!drag) return;
+      var d = drag.d, moved = drag.moved;
+      drag = null; cv.style.cursor = moving ? 'grab' : '';
+      if (moved) post('/api/sensor', { eui: d.devEUI, spot: { dx: d.pos.x - d.wr.ox, y: d.pos.y, z: d.pos.z } });
+    });
+    cv.addEventListener('dblclick', function (e) {
+      if (!moving) return;
+      var p = at(e), d = Render.pick(p.x, p.y);
+      if (d && d.mapped) { d.pos = null; post('/api/sensor', { eui: d.devEUI, spot: null }); }
+    });
+    // while moving, a click must not open the sensor panel
+    cv.parentNode.addEventListener('click', function (e) { if (moving && e.target === cv) e.stopPropagation(); }, true);
+  }
+
   function setBadge(text, ok) {
     var b = document.querySelector('.badge-sim');
     if (!b) return;
@@ -135,6 +180,7 @@
       a.style.cssText = 'color:#e3ebf5;text-decoration:none;background:#17324a;border-color:#24506f;font-weight:600';
       b.parentNode.insertBefore(a, b);
     }
+    wireMove();
     since = Sim.mytMidnight(Date.now()); // today's history fills the charts; only new counts send people in
     poll().then(function () { setInterval(poll, 2000); }); // shortcut: polling; switch to server-sent events if many screens are open
   }

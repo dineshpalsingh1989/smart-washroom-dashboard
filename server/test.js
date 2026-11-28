@@ -156,6 +156,21 @@ assert.match((await api('/api/washroom', { id: 'Z1', name: 'Z', gender: 'F', lev
 assert.equal((await api('/api/washroom', { id: 'G0', name: 'Ground', gender: 'U', level: 0 })).ok, true);
 assert.equal((await api('/api/state')).site.washrooms.find(w => w.id === 'G0').level, 0, 'ground floor is level 0');
 
+// gateway connection info, sensor photo, dragged sensor position
+const g0 = (await api('/api/state')).gateway;
+assert.equal(g0.port, box.mqttPort); assert.equal(g0.login, true); assert.ok(g0.count >= 2 && g0.last, 'counts gateway messages');
+const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a2c30000000049454e44ae426082', 'hex');
+assert.equal((await raw('/api/photo?eui=24E1245A30000009', { method: 'POST', headers: { 'content-type': 'image/png' }, body: png })).status, 200);
+assert.equal((await raw('/api/photo?eui=24E1245A30000009', { method: 'POST', headers: { 'content-type': 'text/html' }, body: '<script>' })).status, 415, 'only images');
+assert.equal((await raw('/api/photo?eui=0000000000000000', { method: 'POST', headers: { 'content-type': 'image/png' }, body: png })).status, 400, 'only installed sensors');
+const pic = await raw('/photos/24e1245a30000009');
+assert.equal(pic.headers.get('content-type'), 'image/png'); assert.equal(Buffer.from(await pic.arrayBuffer()).length, png.length);
+assert.equal((await raw('/photos/..%2F..%2Fsite.json')).status, 404);
+assert.equal((await api('/api/sensor', { eui: '24E1245A30000009', spot: { dx: 2.5, y: 0.46, z: 99 } })).ok, true);
+assert.deepEqual((await api('/api/state')).site.sensors['24E1245A30000009'].spot, { dx: 2.5, y: 0.46, z: 3 }, 'position kept inside the room');
+assert.equal((await api('/api/sensor', { eui: '24E1245A30000009', spot: null })).ok, true);
+assert.equal((await api('/api/state')).site.sensors['24E1245A30000009'].spot, undefined, 'double-click puts it back');
+
 // restart on the same data: the open job, the agent's numbers and the job numbering carry on
 const jobId = st.tasks[0].id;
 gw.end(); await box.close();

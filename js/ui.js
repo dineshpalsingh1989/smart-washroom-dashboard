@@ -415,13 +415,14 @@
     var d = drawerDev; if (!d) return;
     var st = Pf.dev[d.id], up = st.lastUp, v = st.last;
     $('drModel').className = 'mb ' + d.model; $('drModel').textContent = d.model; $('drTitle').textContent = d.id;
-    var ph = PHOTOS[d.model];
+    // live mode: the photo taken where this sensor is installed comes first
+    var ph = (d.photo ? [['/photos/' + d.devEUI + '?v=' + d.photo, 'Installed here (site photo)']] : []).concat(PHOTOS[d.model]);
     var html = '<div class="ph2">' + ph.map(function (p) { return '<figure><img src="' + p[0] + '" alt="' + esc(p[1]) + '" loading="lazy"><figcaption>' + esc(p[1]) + '</figcaption></figure>'; }).join('') + '</div>' +
       '<p class="desc">' + DESC[d.model] + '</p>' +
       '<dl class="meta"><dt>Location</dt><dd>' + esc(d.loc) + '</dd><dt>DevEUI</dt><dd style="font-family:var(--mono)">' + d.devEUI + '</dd>' +
       '<dt>Network</dt><dd>LoRaWAN Class A · ' + C.region + ' · fPort ' + MSCodec.FPORT + ' · via ' + C.gateway.id + ' (' + C.gateway.model + ')</dd>' +
       '<dt>Report interval</dt><dd>' + (d.interval >= 60 ? d.interval / 60 + ' min' : d.interval + ' s') + (d.model === 'WS201' ? ' + immediate report below ' + C.thresholds.tissueLow + '%' : '') + '</dd>' +
-      '<dt>Battery</dt><dd>' + Math.round(d.battery) + '%</dd>' +
+      '<dt>Battery</dt><dd>' + (v && v.battery != null ? v.battery : Math.round(d.battery)) + '%</dd>' +
       '<dt>Last uplink</dt><dd>' + (up ? hms(up.t) + ' (' + ago(up.t) + ') · fCnt ' + up.fCnt : '–') + '</dd>' +
       '<dt>Radio</dt><dd>' + (up ? up.rssi + ' dBm · SNR ' + up.snr + ' dB · SF' + up.sf + 'BW125 · ' + (up.freq ? up.freq.toFixed(1) + ' MHz' : '–') : '–') + '</dd></dl>';
     if (v) {

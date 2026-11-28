@@ -4,7 +4,8 @@
  *      TELEGRAM_BOT_TOKEN (cleaners get messages when their Telegram chat id is set), KEEP_DAYS (history kept, default 90). */
 import { createServer as tcp } from 'node:net';
 import { createServer as http } from 'node:http';
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, unlinkSync } from 'node:fs';
+import { networkInterfaces } from 'node:os';
 import { join, normalize, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -68,6 +69,9 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
   const mgr = new Manager(site, db, notify);
   const kv = { get: k => JSON.parse(db.prepare('SELECT v FROM kv WHERE k=?').get(k)?.v || 'null'), set: (k, v) => db.prepare('INSERT OR REPLACE INTO kv VALUES (?,?)').run(k, JSON.stringify(v)) };
   const discovered = kv.get('discovered') || {}; // devEUI -> { first, last, count, hex, guess, rssi }
+  const photoDir = join(dataDir, 'photos'); mkdirSync(photoDir, { recursive: true });
+  const PHOTO_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+  const gw = { last: null, lastEui: null, count: 0, client: null }; // what the gateway connection page shows
 
   // One agent per washroom; rebuilt when washrooms change, keeping what each agent already knew.
   function syncAgents() {
@@ -83,6 +87,7 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
 
   function handle(u) {
     const t = now(), s = site.sensors[u.eui], hex = MS.toHex(u.bytes);
+    gw.last = t; gw.lastEui = u.eui; gw.count++;
     if (u.fPort != null && u.fPort !== MS.FPORT) return; // other ports carry device config replies, not readings
     if (!s) {
       const d = discovered[u.eui] ||= { first: t, count: 0 };
@@ -103,6 +108,7 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
   broker.authenticate = (client, user, pass, cb) => cb(null, !env.MQTT_USER || (user === env.MQTT_USER && String(pass) === env.MQTT_PASS));
   broker.on('publish', (packet, client) => {
     if (!client) return; // broker's own $SYS messages
+    gw.client = client.id; gw.topic = packet.topic;
     try { const u = parseUplink(JSON.parse(packet.payload.toString())); if (u) handle(u); }
     catch (e) { if (!(e instanceof SyntaxError)) console.error('uplink:', e); }
   });
@@ -121,7 +127,11 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
   // ---------------- web: dashboard files + API ----------------
   const state = () => {
     const t = now();
-    return { now: t, open: !env.ADMIN_PASSWORD, site: { washrooms: site.washrooms, cleaners: site.cleaners.map(c => ({ name: c.name, telegram: !!c.telegram })), thresholds: site.thresholds, intervals: site.intervals, sensors: site.sensors },
+    // The box's own addresses, for the gateway's "broker address" field.
+    const ips = Object.values(networkInterfaces()).flat().filter(n => n && n.family === 'IPv4' && !n.internal).map(n => n.address);
+    return { now: t, open: !env.ADMIN_PASSWORD,
+      gateway: { ips, port: mqtt.address().port, login: !!env.MQTT_USER, user: env.MQTT_USER || '', last: gw.last, lastEui: gw.lastEui, count: gw.count, client: gw.client, topic: gw.topic },
+      site: { washrooms: site.washrooms, cleaners: site.cleaners.map(c => ({ name: c.name, telegram: !!c.telegram })), thresholds: site.thresholds, intervals: site.intervals, sensors: site.sensors },
       agents: site.washrooms.map(w => mgr.agents[w.id].status()), manager: { summary: mgr.summary(t), reports: mgr.reports.slice(0, 80) },
       tasks: mgr.tasks.slice(0, 60), discovered };
   };
@@ -142,6 +152,20 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
       site.sensors[eui] = { model: b.model, washroom: b.washroom, position: String(b.position || '').slice(0, 40) };
       delete discovered[eui]; kv.set('discovered', discovered); saveSite(); syncAgents();
       mgr.report(b.washroom, 'setup', `${b.model} ${eui} installed at ${site.sensors[eui].position || 'washroom'}. Agent ${b.washroom} now watches it.`, now());
+      return { ok: true };
+    },
+    // Where the sensor is drawn on the Live floor (dragged there by the user). spot: { dx, y, z } metres from the washroom's left wall, or null = default place.
+    'POST /api/sensor': (b) => {
+      const eui = String(b.eui || '').toUpperCase(), s = site.sensors[eui];
+      if (!s) return fail('not assigned');
+      if (b.spot === null) delete s.spot;
+      else {
+        const v = ['dx', 'y', 'z'].map(k => +b.spot?.[k]);
+        if (v.some(x => !isFinite(x))) return fail('bad position');
+        const clamp = (x, a, z) => Math.round(Math.min(z, Math.max(a, x)) * 100) / 100;
+        s.spot = { dx: clamp(v[0], 0, 12), y: clamp(v[1], 0, 6.2), z: clamp(v[2], 0, 3) };
+      }
+      saveSite();
       return { ok: true };
     },
     'POST /api/unassign': (b) => {
@@ -197,6 +221,27 @@ export async function start({ mqttPort = 1883, httpPort = 8080, dataDir = join(R
       if (Buffer.from(b64, 'base64').toString() !== 'admin:' + env.ADMIN_PASSWORD) { res.writeHead(401, { 'www-authenticate': 'Basic realm="washroom"' }); return res.end(); }
     }
     const url = new URL(req.url, 'http://x'), path = url.pathname, route = routes[`${req.method} ${path}`];
+    // Installation photo of a sensor: POST /api/photo?eui=… with the image as the body (an image type, so another site cannot send it), GET /photos/<EUI>
+    if (req.method === 'POST' && path === '/api/photo') {
+      const eui = String(url.searchParams.get('eui') || '').toUpperCase(), ext = PHOTO_TYPES[(req.headers['content-type'] || '').split(';')[0]];
+      if (!site.sensors[eui]) return send(400, JSON.stringify(fail('not assigned')));
+      if (!ext) return send(415, JSON.stringify(fail('send a JPEG, PNG or WebP photo')));
+      const parts = []; let size = 0, big = false;
+      req.on('data', c => { size += c.length; if (size > 8e6) big = true; else parts.push(c); if (size > 3e7) req.destroy(); });
+      req.on('end', () => {
+        if (big) return send(413, JSON.stringify(fail('photo is bigger than 8 MB')));
+        for (const e of Object.values(PHOTO_TYPES)) { try { unlinkSync(join(photoDir, eui + '.' + e)); } catch {} }
+        writeFileSync(join(photoDir, eui + '.' + ext), Buffer.concat(parts));
+        site.sensors[eui].photo = now(); saveSite();
+        send(200, JSON.stringify({ ok: true }));
+      });
+      return;
+    }
+    if (req.method === 'GET' && path.startsWith('/photos/')) {
+      const eui = path.slice(8).toUpperCase(), ext = /^[0-9A-F]{16}$/.test(eui) && Object.values(PHOTO_TYPES).find(e => existsSync(join(photoDir, eui + '.' + e)));
+      if (!ext) return send(404, 'no photo', 'text/plain');
+      return send(200, readFileSync(join(photoDir, eui + '.' + ext)), { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' }[ext]);
+    }
     if (route) {
       // Changes need a JSON body: a web page on another site cannot send one without the browser asking first, so it cannot change the setup.
       if (req.method === 'POST' && !/^application\/json\b/.test(req.headers['content-type'] || '')) return send(415, JSON.stringify(fail('send JSON')));

@@ -43,7 +43,7 @@ Each desk is a toilet's agent, with a speech bubble saying what it is doing righ
 
 ### Live floor: real people counts, real cleaners
 
-Every +1 from a real VS350 sends one person into that toilet. When a cleaner accepts a job, their figure walks over with the cart and the wet-floor sign. The floor is **drawn from your setup**: any number of toilets, male, female or unisex/OKU, on any number of levels.
+Every +1 from a real VS350 sends one person into that toilet. Only the sensors you installed are drawn, including the tissue level on each cubicle. Press **✥ Move sensors** and drag any sensor to where it really is; the box remembers it. Double-click a sensor to put it back. When a cleaner accepts a job, their figure walks over with the cart and the wet-floor sign. The floor is **drawn from your setup**: any number of toilets, male, female or unisex/OKU, on any number of levels.
 
 ![Live floor on real data](docs/live-floor-real.png)
 
@@ -55,7 +55,9 @@ The manager's numbers (visitors, jobs, average response time, average cleaning t
 
 ### Plug-and-play setup
 
-Power on a sensor and it appears under **New devices**, with its model guessed from its data. Pick the toilet and the spot, click **Assign**, and that toilet's agent starts watching it. Add toilets and set their type and level; the Live floor redraws itself. Tick which cleaners cover which toilet.
+The **Gateway connection** card shows exactly what to type into the Milesight gateway: the box's IP address, port and login. It also has a step-by-step checklist, and turns green when the first message arrives.
+
+Power on a sensor and it appears under **New devices**, with its model guessed from its data. Pick the toilet and the spot, click **Assign**, and that toilet's agent starts watching it. Add toilets and set their type and level; the Live floor redraws itself. Tick which cleaners cover which toilet. Press **📷** on a sensor to add a photo of where it is installed (a phone opens its camera). The photo shows on the agents page and in the sensor's panel on the Live floor.
 
 ![Setup](docs/setup-page.png)
 
