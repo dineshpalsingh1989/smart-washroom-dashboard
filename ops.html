@@ -212,7 +212,7 @@ function render() {
     (closed.length ? '<details id="verified"><summary>Recently verified (' + closed.length + ')</summary>' + closed.map(function (t) { return taskHtml(t); }).join('') + '</details>' : '') + '</section>';
   html += gatewayHtml() + storageHtml() + messagesHtml() + '<section class="panel" id="setup"></section>';
 
-  var old = $('setup'), sig = JSON.stringify([Object.keys(S.discovered), S.site, err, tgChats, S.telegram.configured, S.telegram.bot, S.telegram.supervisor]);
+  var old = $('setup'), sig = JSON.stringify([Object.keys(S.discovered), S.site, err, tgChats, S.telegram.configured, S.telegram.bot, S.telegram.supervisor, S.cloud]);
   var opened = !!($('verified') && $('verified').open), gwOpen = !!($('gwsteps') && $('gwsteps').open), drOpen = !!($('drives') && $('drives').open), scrolls = [].map.call(document.querySelectorAll('.feed, .think'), function (el) { return el.scrollTop; });
   $('app').innerHTML = html;
   if ($('verified')) $('verified').open = opened;
@@ -293,6 +293,7 @@ function gatewayHtml() {
     '<dt>Port</dt><dd>' + g.port + '</dd>' +
     '<dt>Login</dt><dd>' + (g.login ? 'user <b>' + esc(g.user) + '</b> + the MQTT_PASS password set on the box' : 'none needed (set MQTT_USER / MQTT_PASS on the box to require one)') + '</dd>' +
     '<dt>Topic</dt><dd>any, e.g. washroom/uplink (the box listens on all topics)</dd>' +
+    '<dt>Customer broker</dt><dd>' + cloudStatus() + ' · <a href="#cloud" style="color:var(--accent)">set up</a></dd>' +
     '<dt>Payload</dt><dd>the gateway’s standard JSON uplink (devEUI + data), no decoder needed · fPort 85</dd></dl>' +
     '<details id="gwsteps"><summary>Milesight gateway checklist</summary><ol class="steps">' +
     '<li>Open the gateway web page → <b>Network Server → Applications</b> → your application → <b>Data Transmission</b>.</li>' +
@@ -303,12 +304,31 @@ function gatewayHtml() {
     '<li>This line turns green when the first message arrives. (Menu names differ a little between firmware versions.)</li></ol></details></section>';
 }
 
+// The box can also connect out to the customer's own broker (e.g. Beaver IoT) and subscribe to the gateway's uplink topic.
+function cloudStatus() {
+  var c = S.cloud;
+  if (!c.host) return '<span class="hint">not used (the gateway sends straight to this box)</span>';
+  return (c.state === 'connected' ? '<b class="k-done">● Connected</b> to ' : '<b class="k-escalation">● ' + (c.state === 'connecting' ? 'Connecting' : 'Not connected') + '</b> to ') +
+    '<span class="mono">' + esc(c.host + ':' + c.port) + '</span>' + (c.state === 'connected' ? ' since ' + hm(c.since) : '') + (c.error && c.state !== 'connected' ? ' · ' + esc(c.error) : '');
+}
+function cloudHtml() {
+  var c = S.cloud;
+  return '<h2 id="cloud">Customer MQTT broker (optional)</h2><p class="hint">Use this when the gateway already sends to the customer’s own broker (for example Beaver IoT). The box logs in there and subscribes to the uplink topic. ' + cloudStatus() + '</p>' +
+    '<form class="line" id="cloudf"><input name="host" placeholder="Broker address, e.g. iot.example.com" value="' + esc(c.host) + '" size="22" aria-label="Broker address">' +
+    '<input name="port" type="number" min="1" max="65535" value="' + esc(c.port) + '" style="width:72px" aria-label="Port">' +
+    '<input name="user" placeholder="User" value="' + esc(c.user) + '" size="14" aria-label="User" autocomplete="off">' +
+    '<input name="pass" type="password" placeholder="' + (c.hasPass ? 'saved (blank keeps it)' : 'Password') + '" size="16" aria-label="Password" autocomplete="new-password">' +
+    '<input name="topic" class="mono" placeholder="Uplink topic, e.g. .../uplink" value="' + esc(c.topic) + '" size="40" aria-label="Uplink topic">' +
+    '<button>Save &amp; connect</button>' + (c.host ? '<button type="button" class="ghost" data-cloudoff="1">Disconnect</button>' : '') + '</form><div class="err">' + esc(err.cloud) + '</div>';
+}
+
 function wrOptions(sel) { return S.site.washrooms.map(function (w) { return '<option value="' + esc(w.id) + '"' + (w.id === sel ? ' selected' : '') + '>' + esc(w.id + ' · ' + w.name) + '</option>'; }).join(''); }
 function modelOptions(sel) { return ['VS350', 'GS301', 'WS201'].map(function (m) { return '<option' + (m === sel ? ' selected' : '') + '>' + m + '</option>'; }).join(''); }
 
 function setupHtml() {
   var d = S.discovered, keys = Object.keys(d);
   var h = '<h2>Plug &amp; play setup</h2><p class="hint">Point the gateway\'s MQTT uplink at this box (see Gateway connection above). A sensor that sends data appears here. Pick its washroom and spot, and that washroom\'s agent starts watching it.</p>';
+  h += cloudHtml();
   h += '<h2 style="margin-top:10px">New devices (' + keys.length + ')</h2>' + (keys.length ? '<table><tr><th>DevEUI</th><th>Seen</th><th>Assign to agent</th></tr>' + keys.map(function (eui) {
     var x = d[eui], m = x.guess || 'GS301', w0 = S.site.washrooms[0] ? S.site.washrooms[0].id : '';
     return '<tr><td class="mono">' + esc(eui) + '<div class="hint">' + x.count + ' uplinks' + (x.guess ? ' · looks like ' + x.guess : '') + '</div></td><td>' + ago(x.last) + '</td><td>' +
@@ -345,6 +365,7 @@ document.addEventListener('click', function (e) {
   if (b.dataset.task && b.dataset.act === 'close' && !confirm('Close job ' + b.dataset.task + ' without the sensors confirming it is clean?')) return;
   if (b.dataset.task) post('/api/task', { id: b.dataset.task, act: b.dataset.act, by: b.dataset.by }, 'task');
   else if (b.dataset.move && confirm('Copy all washroom data to ' + b.dataset.move + '? The box uses the new place after a restart.')) post('/api/storage/move', { path: b.dataset.move }, 'store').then(function () { if (!err.store) alert('Data copied. ' + (S && S.storage ? 'Restart the box to use the new place (it restarts by itself when installed as a service).' : '')); });
+  else if (b.dataset.cloudoff && confirm('Disconnect from the customer broker?')) post('/api/cloud', { host: '' }, 'cloud');
   else if (b.dataset.tgtest) post('/api/telegram/test', { to: b.dataset.tgtest }, 'tg');
   else if (b.dataset.tgclear && confirm('Remove the Telegram bot token? Messages will stop.')) post('/api/telegram', { token: '' }, 'tg');
   else if (b.dataset.tgfind) api('/api/telegram/chats').then(function (r) { err.tg = r.error || ''; tgChats = r.chats || null; setupSig = ''; render(); });
@@ -378,6 +399,7 @@ document.addEventListener('submit', function (e) {
   if (f.dataset.assign != null) { if (f.dataset.assign) v.eui = f.dataset.assign; post('/api/assign', v, 'assign'); }
   else if (f.id === 'addwr') post('/api/washroom', Object.assign(v, { cleaners: [], add: true }), 'wr');
   else if (f.id === 'addcl') post('/api/cleaner', v, 'cl');
+  else if (f.id === 'cloudf') post('/api/cloud', v, 'cloud');
   else if (f.id === 'tgtoken') post('/api/telegram', { token: v.token }, 'tg');
   else if (f.id === 'tgsup') post('/api/telegram', { supervisor: v.supervisor }, 'tg');
   else if (f.dataset.tgcl) post('/api/cleaner', { name: f.dataset.tgcl, telegram: v.telegram, setTelegram: true }, 'cl');

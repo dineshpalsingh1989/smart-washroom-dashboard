@@ -2,7 +2,7 @@
  * Point the Milesight gateway's MQTT uplink at this box. New sensors appear under "New devices"; assign them in the page.
  * Env: MQTT_PORT, HTTP_PORT, DATA_DIR, MQTT_USER/MQTT_PASS (gateway login), ADMIN_PASSWORD (web login, user "admin"),
  *      TELEGRAM_BOT_TOKEN (cleaners get messages when their Telegram chat id is set), KEEP_DAYS (history kept, default 90). */
-import { createServer as tcp } from 'node:net';
+import { createServer as tcp, connect as tcpConnect } from 'node:net';
 import { createServer as http } from 'node:http';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, unlinkSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { Aedes } from 'aedes';
+import mqttPacket from 'mqtt-packet';
 import { WashroomAgent, Manager } from './agents.js';
 import { usage, drives, moveData, dataDirFor, rememberDataDir } from './storage.js';
 
@@ -24,6 +25,7 @@ const DEFAULT_SITE = {
   hours: { open: 10, close: 22 },   // opening hours: rush cleaning only inside them, daily report 15 min after closing
   smart: { busyPerHour: 30 },       // an hour with at least this many visitors (learned) counts as a rush
   telegram: { token: '', supervisor: '', bot: '' }, // token can also come from TELEGRAM_BOT_TOKEN
+  cloud: { host: '', port: 1883, user: '', pass: '', topic: '' }, // optional: subscribe to the customer's own broker (Beaver IoT, ChirpStack…)
   thresholds: { nh3: 5, h2s: 0.2, tissueLow: 25, tissueFull: 80, usageClean: 300, battery: 20, rssi: -115 },
   intervals: { VS350: 60, GS301: 300, WS201: 600 }, // must match the report interval set on each device, seconds
   cleaners: [{ name: 'Siti Aminah', telegram: '' }, { name: 'Kumar', telegram: '' }, { name: 'Mei Ling', telegram: '' }, { name: 'Rahman', telegram: '' }],
@@ -62,7 +64,7 @@ export async function start({ mqttPort = 1883, httpPort = 8080, env = process.en
   const saved = existsSync(sitePath) ? JSON.parse(readFileSync(sitePath, 'utf8')) : {};
   const site = { ...structuredClone(DEFAULT_SITE), ...saved,
     thresholds: { ...DEFAULT_SITE.thresholds, ...saved.thresholds }, intervals: { ...DEFAULT_SITE.intervals, ...saved.intervals },
-    hours: { ...DEFAULT_SITE.hours, ...saved.hours }, smart: { ...DEFAULT_SITE.smart, ...saved.smart }, telegram: { ...DEFAULT_SITE.telegram, ...saved.telegram } };
+    hours: { ...DEFAULT_SITE.hours, ...saved.hours }, smart: { ...DEFAULT_SITE.smart, ...saved.smart }, telegram: { ...DEFAULT_SITE.telegram, ...saved.telegram }, cloud: { ...DEFAULT_SITE.cloud, ...saved.cloud } };
   const saveSite = () => writeFileSync(sitePath, JSON.stringify(site, null, 2));
   saveSite();
 
@@ -114,12 +116,51 @@ export async function start({ mqttPort = 1883, httpPort = 8080, env = process.en
   // ---------------- MQTT broker ----------------
   const broker = await Aedes.createBroker({ drainTimeout: 30000 });
   broker.authenticate = (client, user, pass, cb) => cb(null, !env.MQTT_USER || (user === env.MQTT_USER && String(pass) === env.MQTT_PASS));
-  broker.on('publish', (packet, client) => {
-    if (!client) return; // broker's own $SYS messages
-    gw.client = client.id; gw.topic = packet.topic;
-    try { const u = parseUplink(JSON.parse(packet.payload.toString())); if (u) handle(u); }
+  const onMessage = (topic, payload, clientId) => {
+    gw.client = clientId; gw.topic = topic;
+    try { const u = parseUplink(JSON.parse(payload.toString())); if (u) handle(u); }
     catch (e) { if (!(e instanceof SyntaxError)) console.error('uplink:', e); }
-  });
+  };
+  broker.on('publish', (packet, client) => { if (client) onMessage(packet.topic, packet.payload, client.id); }); // no client: broker's own $SYS messages
+
+  // ---------------- optional: connect out to the customer's broker and subscribe ----------------
+  const cloud = { state: 'off', error: '', since: null, sock: null, retry: null, ping: null };
+  function cloudStop() {
+    clearTimeout(cloud.retry); clearInterval(cloud.ping);
+    if (cloud.sock) { cloud.sock.removeAllListeners('close'); cloud.sock.destroy(); cloud.sock = null; }
+    cloud.state = 'off';
+  }
+  function cloudStart() {
+    cloudStop();
+    const c = site.cloud;
+    if (!c.host || !c.topic) return;
+    cloud.state = 'connecting';
+    const sock = cloud.sock = tcpConnect({ host: c.host, port: c.port, timeout: 20000 }), parser = mqttPacket.parser();
+    const write = p => sock.writable && sock.write(mqttPacket.generate(p));
+    sock.on('connect', () => write({ cmd: 'connect', protocolId: 'MQTT', protocolVersion: 4, clean: true, keepalive: 60,
+      clientId: 'washroom-box-' + Math.random().toString(16).slice(2, 10), // never the gateway's own ID: that would kick the gateway off
+      ...(c.user ? { username: c.user, password: Buffer.from(c.pass || '') } : {}) }));
+    sock.on('timeout', () => sock.destroy(new Error('no answer from ' + c.host + ':' + c.port)));
+    sock.on('data', d => parser.parse(d));
+    sock.on('error', e => { cloud.error = e.message; });
+    sock.on('close', () => { clearInterval(cloud.ping); cloud.sock = null; cloud.state = 'retrying'; cloud.retry = setTimeout(cloudStart, 15000); });
+    parser.on('error', e => sock.destroy(e));
+    parser.on('packet', p => {
+      if (p.cmd === 'connack') {
+        if (p.returnCode) { cloud.error = p.returnCode === 4 || p.returnCode === 5 ? 'login refused (user or password)' : 'refused, code ' + p.returnCode; return sock.destroy(); }
+        sock.setTimeout(0);
+        write({ cmd: 'subscribe', messageId: 1, subscriptions: [{ topic: c.topic, qos: 0 }] });
+        cloud.ping = setInterval(() => write({ cmd: 'pingreq' }), 30e3);
+      } else if (p.cmd === 'suback') {
+        if (p.granted[0] === 128) { cloud.error = 'the broker does not allow this topic'; return sock.destroy(); }
+        cloud.state = 'connected'; cloud.error = ''; cloud.since = now();
+      } else if (p.cmd === 'publish') {
+        if (p.qos === 1) write({ cmd: 'puback', messageId: p.messageId });
+        onMessage(p.topic, p.payload, c.host);
+      }
+    });
+  }
+  cloudStart();
   const mqtt = tcp(broker.handle);
   await new Promise(res => mqtt.listen(mqttPort, res));
 
@@ -157,6 +198,8 @@ export async function start({ mqttPort = 1883, httpPort = 8080, env = process.en
       storage: { ...usage(dataDir, oldest, t), drives: drivesCache.list, fixed: !!env.DATA_DIR, keepDays },
       telegram: { configured: !!token(), fromEnv: !!env.TELEGRAM_BOT_TOKEN, bot: site.telegram.bot, supervisor: site.telegram.supervisor, messages: mgr.messages.slice(0, 40) },
       hours: site.hours, smart: site.smart,
+      cloud: { host: site.cloud.host, port: site.cloud.port, user: site.cloud.user, hasPass: !!site.cloud.pass, topic: site.cloud.topic, // the password never leaves the box
+        state: cloud.state, error: cloud.error, since: cloud.since },
       gateway: { ips, port: mqtt.address().port, login: !!env.MQTT_USER, user: env.MQTT_USER || '', last: gw.last, lastEui: gw.lastEui, count: gw.count, client: gw.client, topic: gw.topic },
       site: { washrooms: site.washrooms, cleaners: site.cleaners.map(c => ({ name: c.name, telegram: c.telegram || '' })), thresholds: site.thresholds, intervals: site.intervals, sensors: site.sensors },
       agents: site.washrooms.map(w => mgr.agents[w.id].status(t)), manager: { summary: mgr.summary(t), reports: mgr.reports.slice(0, 80) },
@@ -281,6 +324,17 @@ export async function start({ mqttPort = 1883, httpPort = 8080, env = process.en
       if (env.SERVICE === '1') setTimeout(() => process.exit(0), 1500); // installed as a service: it restarts itself on the new place
       return { ok: true, dir: to, restarting: env.SERVICE === '1' };
     },
+    // The customer's own MQTT broker to subscribe to. A blank password keeps the saved one; a blank host disconnects.
+    'POST /api/cloud': (b) => {
+      const host = String(b.host || '').trim(), port = +b.port || 1883, topic = String(b.topic || '').trim();
+      if (host && !/^[\w.-]{1,253}$/.test(host)) return fail('broker address: a host name or IP, without mqtt:// or a port');
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return fail('port must be 1-65535');
+      if (host && !topic) return fail('topic required, e.g. the gateway uplink topic');
+      site.cloud = { host, port, user: String(b.user || '').trim().slice(0, 200), pass: b.pass ? String(b.pass).slice(0, 500) : host ? site.cloud.pass : '', topic: topic.slice(0, 500) };
+      saveSite(); cloudStart();
+      mgr.report('ALL', 'setup', host ? `Connecting to the broker ${host}:${port}, topic ${topic}.` : 'Disconnected from the customer broker.', now());
+      return { ok: true };
+    },
     'POST /api/task': (b) => mgr.action(b.id, b.act, b.by && site.cleaners.some(c => c.name === b.by) ? b.by : null, now())
   };
 
@@ -340,7 +394,7 @@ export async function start({ mqttPort = 1883, httpPort = 8080, env = process.en
   await new Promise(res => web.listen(httpPort, res));
 
   return { mgr, site, broker, dataDir, mqttPort: mqtt.address().port, httpPort: web.address().port,
-    close: async () => { clearInterval(timer); for (const a of Object.values(mgr.agents)) kv.set('agent:' + a.wr.id, a.snapshot()); web.close(); mqtt.close(); await new Promise(r => broker.close(r)); db.close(); } };
+    close: async () => { clearInterval(timer); cloudStop(); for (const a of Object.values(mgr.agents)) kv.set('agent:' + a.wr.id, a.snapshot()); web.close(); mqtt.close(); await new Promise(r => broker.close(r)); db.close(); } };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

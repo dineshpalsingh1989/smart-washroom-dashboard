@@ -298,6 +298,30 @@ assert.equal((await api('/api/state')).site.sensors['24E1245A30000009'].spot, un
   rmSync(target, { recursive: true, force: true });
 }
 
+// customer broker: box2 subscribes to box's broker (stands in for Beaver IoT) and sees the gateway's uplinks
+{
+  const dir3 = mkdtempSync(join(tmpdir(), 'wr-cloud-'));
+  const cb = await start({ mqttPort: 0, httpPort: 0, dataDir: dir3, env: {} });
+  const capi = async (p, body) => (await fetch(`http://127.0.0.1:${cb.httpPort}${p}`, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {})).json();
+  const topic = 'beaver-iot/mqtt@default/milesight-gateway/24E124FFFEF4A1C2/uplink';
+  assert.match((await capi('/api/cloud', { host: 'mqtt://x', topic })).error, /host name/);
+  assert.match((await capi('/api/cloud', { host: '127.0.0.1', port: box.mqttPort, user: 'gw', pass: 'wrong', topic })).error ?? '', /^$/);
+  for (let i = 0; i < 50 && !(await capi('/api/state')).cloud.error; i++) await new Promise(r => setTimeout(r, 50));
+  assert.match((await capi('/api/state')).cloud.error, /login refused/);
+  await capi('/api/cloud', { host: '127.0.0.1', port: box.mqttPort, user: 'gw', pass: 'pw', topic });
+  for (let i = 0; i < 50 && (await capi('/api/state')).cloud.state !== 'connected'; i++) await new Promise(r => setTimeout(r, 50));
+  const cs = await capi('/api/state');
+  assert.equal(cs.cloud.state, 'connected'); assert.equal(cs.cloud.hasPass, true); assert.ok(!JSON.stringify(cs).includes('"pw"'), 'password never sent to the page');
+  await gw.publish('other/topic', uplink('24E124D350000999', 'VS350', { battery: 90, total_in: 1, total_out: 0 }));
+  await gw.publish(topic, uplink('24E124D350000888', 'VS350', { battery: 90, total_in: 1, total_out: 0 }));
+  let d;
+  for (let i = 0; i < 50 && !(d = (await capi('/api/state')).discovered)['24E124D350000888']; i++) await new Promise(r => setTimeout(r, 50));
+  assert.ok(d['24E124D350000888'] && !d['24E124D350000999'], 'only the subscribed topic arrives');
+  await capi('/api/cloud', { host: '' });
+  assert.equal((await capi('/api/state')).cloud.state, 'off');
+  await cb.close(); rmSync(dir3, { recursive: true, force: true });
+}
+
 // restart on the same data: the open job, the agent's numbers and the job numbering carry on
 const jobId = st.tasks[0].id;
 gw.end(); await box.close();

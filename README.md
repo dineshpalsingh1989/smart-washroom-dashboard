@@ -81,6 +81,7 @@ Open `http://<box>:8080`.
 
 ### 🔧 Installer: setup page
 - **Gateway connection card:** what to type into the gateway.
+- **Customer MQTT broker:** when the gateway already sends to the customer's own broker (for example Beaver IoT), type its address, port, login and uplink topic. The box logs in there, subscribes, and shows whether it is connected. The broker must let the box's IP in.
 - **New devices:** assign each sensor to its toilet and spot.
 - **Photos:** 📷 add a photo of where each sensor is installed (a phone opens its camera).
 - **Toilets and cleaners:** add toilets and set their type and level; tick which cleaners cover which toilet.
