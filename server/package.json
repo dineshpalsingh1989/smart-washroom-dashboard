@@ -12,7 +12,8 @@
     "node": ">=22.13"
   },
   "dependencies": {
-    "aedes": "1.2.0"
+    "aedes": "1.2.0",
+    "mqtt-packet": "9.0.2"
   },
   "type": "module",
   "version": "1.1.0"
